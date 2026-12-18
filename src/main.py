@@ -178,12 +178,27 @@ def run_reel(args, text: str, pacing_values=None) -> None:
         script_path = Path(args.input).expanduser().resolve()
 
     music = None if (args.music or "").lower() == "none" else args.music
+    cues = None
+    if args.cues:
+        try:
+            pairs = (item.split("=") for item in args.cues.split(","))
+            cues = {name.strip(): float(value) for name, value in pairs}
+        except ValueError:
+            logging.error(f"Invalid --cues '{args.cues}', expected name=seconds,...")
+            sys.exit(2)
     config = ReelConfig(
         output=Path(args.output),
         script=text,
         script_path=script_path,
         filename=args.filename,
-        theme=args.theme,
+        theme=args.theme or ("aurora" if args.style == "modern" else "hacker"),
+        style=args.style,
+        show_lines=args.show_lines,
+        highlights=tuple(args.highlight),
+        hook=args.hook,
+        choices=tuple(c.strip() for c in (args.choices or "").split(",") if c.strip()),
+        ask=args.ask,
+        cues=cues,
         prompt=args.prompt,
         title=args.title,
         subtitle=args.subtitle,

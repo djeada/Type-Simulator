@@ -268,7 +268,9 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | Option | Description |
 |--------|-------------|
 | `--title`, `--subtitle`, `--footer` | Text above and below the terminal |
-| `--theme` | `hacker` (default, green with scanlines), `dracula`, `monokai`, `nord` |
+| `--theme` | `hacker` (classic default, green with scanlines), `dracula`, `monokai`, `nord`, `aurora` (modern default) |
+| `--style` | `classic` (default) or `modern` (see above) |
+| `--show-lines`, `--highlight`, `--hook`, `--choices`, `--ask`, `--cues` | Modern style only |
 | `--prompt` | Shell prompt shown, e.g. `neo@matrix` |
 | `--duration` | Scale typing speed so the video lasts about N seconds |
 | `--profile`, `--speed`, `--variance` | Typing rhythm (defaults are tuned for reels) |
@@ -287,6 +289,31 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--browser-zoom` | Page zoom; above 1 the page renders larger, like on a phone |
 | `--no-live-preview` | For `.tex` files, don't show the live PDF preview |
 | `--latex-engine` | `pdflatex` (default), `xelatex` or `lualatex` for the preview and the final compile |
+
+#### Modern style
+
+`--style modern` is built for short videos that have to hold a viewer. Instead of typing a whole file into vim, it:
+
+1. opens on the program's result (`--hook result`, default) or on the code with guesses to pick from (`--hook code --choices 6,9,12`),
+2. types only the lines you choose with `--show-lines`, large (the whole file is still compiled and run),
+3. stops on each `--highlight` as soon as its lines are on screen, dims the rest and labels them,
+4. runs the program and shows results such as `vector: 108 ms` / `list: 3450 ms` as bars with a "31× slower" badge,
+5. closes with the `--ask` question and fades back into the first frame, so it loops.
+
+To follow a narration, `--cues` gives the second at which each step starts: `focus1`, `focus2`... (highlights in the order given), `result`, `ask` and `end`. Typing is fitted in before the step that needs it.
+
+A highlight is `LINES|good|bad|note|label`, optionally followed by `|code` to mark a piece of code inside those lines; line numbers are those of the file. In `--title`, `*starred words*` use the accent color. With `--hook code`, the first range of `--show-lines` is already on screen. The theme is `aurora` unless `--theme` says otherwise.
+
+```bash
+python -m src.main --mode reel --style modern --input vec.cpp --output vec.mp4 \
+    --title "Why is the list *this slow?*" --ask "So when does a list win?" \
+    --show-lines 25-27,30-32 \
+    --highlight "25-27|good|Neighbors in memory" \
+    --highlight "30-32|bad|Jumps all over memory|walk_to(l, x)" \
+    --run-cmd "g++ -O2 -std=c++20 {file} && ./a.out"
+```
+
+Browser and LaTeX reels keep the classic style.
 
 #### LaTeX with a live PDF preview
 

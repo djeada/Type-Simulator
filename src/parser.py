@@ -27,7 +27,7 @@ TYPING_PROFILES = [
 
 # Kept in sync with type_simulator.reel.themes.THEMES (checked by a unit test);
 # importing it here would pull in Pillow before --version/--help.
-REEL_THEMES = ["hacker", "dracula", "monokai", "nord"]
+REEL_THEMES = ["hacker", "dracula", "monokai", "nord", "aurora"]
 
 
 class TypeSimulatorParser(argparse.ArgumentParser):
@@ -276,7 +276,41 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel.add_argument("--subtitle", help="Smaller line under the title.")
         reel.add_argument("--footer", help="Text under the terminal, e.g. '@handle'.")
         reel.add_argument(
-            "--theme", choices=REEL_THEMES, default="hacker", help="Color theme."
+            "--theme",
+            choices=REEL_THEMES,
+            help="Color theme (default: hacker, or aurora with --style modern).",
+        )
+        reel.add_argument(
+            "--style",
+            choices=["classic", "modern"],
+            default="classic",
+            help="'modern': built for short videos, with spotlighted lines, result "
+            "bars and a closing question.",
+        )
+        reel.add_argument(
+            "--show-lines",
+            help="modern: lines to show, e.g. '3-7,9-13' (the whole file still runs).",
+        )
+        reel.add_argument(
+            "--highlight",
+            action="append",
+            default=[],
+            help="modern: 'LINES|good/bad/note|label[|code]', repeatable.",
+        )
+        reel.add_argument(
+            "--hook",
+            choices=["result", "code"],
+            default="result",
+            help="modern: open on the result (default) or on the code.",
+        )
+        reel.add_argument(
+            "--choices", help="modern: comma-separated guesses for '--hook code'."
+        )
+        reel.add_argument("--ask", help="modern: closing question for the comments.")
+        reel.add_argument(
+            "--cues",
+            help="modern: when each step starts, to follow a narration, e.g. "
+            "'focus1=3.2,result=9,ask=13,end=17'.",
         )
         reel.add_argument(
             "--prompt", help="Shell prompt user@host (default depends on theme)."
