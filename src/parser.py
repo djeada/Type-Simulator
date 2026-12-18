@@ -27,7 +27,7 @@ TYPING_PROFILES = [
 
 # Kept in sync with type_simulator.reel.themes.THEMES (checked by a unit test);
 # importing it here would pull in Pillow before --version/--help.
-REEL_THEMES = ["hacker", "dracula", "monokai", "nord", "aurora"]
+REEL_THEMES = ["hacker", "dracula", "monokai", "nord", "aurora", "fish"]
 
 
 class TypeSimulatorParser(argparse.ArgumentParser):
@@ -278,14 +278,29 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel.add_argument(
             "--theme",
             choices=REEL_THEMES,
-            help="Color theme (default: hacker, or aurora with --style modern).",
+            help="Color theme (default: hacker; aurora with --style modern; fish with "
+            "--style terminal).",
         )
         reel.add_argument(
             "--style",
-            choices=["classic", "modern"],
+            choices=["classic", "modern", "terminal"],
             default="classic",
             help="'modern': built for short videos, with spotlighted lines, result "
-            "bars and a closing question.",
+            "bars and a closing question. 'terminal': a shell session (one command "
+            "per line in --input) typed with live syntax colors and really run, "
+            "with highlights on top.",
+        )
+        reel.add_argument(
+            "--preroll",
+            type=int,
+            default=0,
+            help="terminal: number of commands already run and on screen when the "
+            "video opens (open on the result).",
+        )
+        reel.add_argument(
+            "--workdir",
+            help="terminal: folder whose files the commands can use (default: the "
+            "folder of --input). The commands run in a scratch copy.",
         )
         reel.add_argument(
             "--show-lines",
@@ -295,7 +310,9 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             "--highlight",
             action="append",
             default=[],
-            help="modern: 'LINES|good/bad/note|label[|code]', repeatable.",
+            help="modern: 'LINES|good/bad/note|label[|code]'; terminal: "
+            "'STEP:REGEX|good/bad/note|label' (group 1 of the regex is boxed). "
+            "Repeatable.",
         )
         reel.add_argument(
             "--hook",
@@ -309,8 +326,9 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel.add_argument("--ask", help="modern: closing question for the comments.")
         reel.add_argument(
             "--cues",
-            help="modern: when each step starts, to follow a narration, e.g. "
-            "'focus1=3.2,result=9,ask=13,end=17'.",
+            help="When each step starts, to follow a narration. modern: "
+            "'focus1=3.2,result=9,ask=13,end=17'; terminal: "
+            "'cmd2=1.5,hl1=6,ask=9,end=12'.",
         )
         reel.add_argument(
             "--prompt", help="Shell prompt user@host (default depends on theme)."

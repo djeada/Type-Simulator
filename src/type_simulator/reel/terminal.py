@@ -35,8 +35,9 @@ def _xterm_256(n: int, palette: List[RGB]) -> RGB:
 class TerminalBuffer:
     """Accumulates styled lines; the last line is the one being written."""
 
-    def __init__(self, palette: List[RGB]):
+    def __init__(self, palette: List[RGB], tab_width: int = TAB_WIDTH):
         self.palette = palette
+        self.tab_width = tab_width
         self.lines: List[List[Run]] = [[]]
         self._color: Optional[RGB] = None
         self._color_index: Optional[int] = None
@@ -96,7 +97,7 @@ class TerminalBuffer:
                 self._pending_cr = True
             elif ch == "\t":
                 col = sum(len(r[0]) for r in self.lines[-1]) + len(buf)
-                buf.append(" " * (TAB_WIDTH - col % TAB_WIDTH))
+                buf.append(" " * (self.tab_width - col % self.tab_width))
             elif ch == "\b":
                 self._flush(buf)
                 self._backspace()

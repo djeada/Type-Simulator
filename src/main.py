@@ -191,7 +191,8 @@ def run_reel(args, text: str, pacing_values=None) -> None:
         script=text,
         script_path=script_path,
         filename=args.filename,
-        theme=args.theme or ("aurora" if args.style == "modern" else "hacker"),
+        theme=args.theme
+        or {"modern": "aurora", "terminal": "fish"}.get(args.style, "hacker"),
         style=args.style,
         show_lines=args.show_lines,
         highlights=tuple(args.highlight),
@@ -199,6 +200,8 @@ def run_reel(args, text: str, pacing_values=None) -> None:
         choices=tuple(c.strip() for c in (args.choices or "").split(",") if c.strip()),
         ask=args.ask,
         cues=cues,
+        preroll=args.preroll,
+        workdir=Path(args.workdir).expanduser() if args.workdir else None,
         prompt=args.prompt,
         title=args.title,
         subtitle=args.subtitle,

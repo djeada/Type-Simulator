@@ -31,11 +31,19 @@ from type_simulator.reel.render import (
     preview_viewport,
 )
 from type_simulator.reel.render_modern import ModernRenderer
+from type_simulator.reel.render_shell import ShellRenderer, shell_geometry
 from type_simulator.reel.runner import (
     RunResult,
     default_run_command,
     exec_command,
     run_script,
+)
+from type_simulator.reel.shell import (
+    parse_shell_highlight,
+    plan_shell,
+    run_session,
+    session_commands,
+    shell_colors,
 )
 from type_simulator.reel.story import code_view, parse_highlight, plan
 from type_simulator.reel.terminal import TerminalBuffer
@@ -92,7 +100,9 @@ class ReelConfig:
     # Live PDF preview next to the editor for LaTeX files
     live_preview: bool = True
     latex_engine: str = "pdflatex"
-    style: str = "classic"  # "classic" terminal or "modern" (see story.py)
+    style: str = (
+        "classic"  # "classic" (vim), "modern" (story.py), "terminal" (shell.py)
+    )
     # Modern style only
     show_lines: Optional[str] = None  # "3-7,9": lines on screen (default: all)
     highlights: Tuple[str, ...] = ()  # "LINES|good/bad/note|label[|code]"
@@ -101,6 +111,9 @@ class ReelConfig:
     ask: Optional[str] = None  # closing question for the comments
     # Start time in seconds of each step: focus1.., result, ask, end
     cues: Optional[Dict[str, float]] = None
+    # Terminal style: commands already run and on screen when the reel opens
+    preroll: int = 0
+    workdir: Optional[Path] = None  # folder whose files the session's commands can use
 
 
 @dataclass
@@ -318,8 +331,14 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
     if cfg.prompt:
         theme = dataclasses.replace(theme, prompt=cfg.prompt)
 
-    if cfg.style not in ("classic", "modern"):
-        raise ValueError(f"Unknown style '{cfg.style}'. Available: classic, modern")
+    if cfg.style not in ("classic", "modern", "terminal"):
+        raise ValueError(
+            f"Unknown style '{cfg.style}'. Available: classic, modern, terminal"
+        )
+    if cfg.style == "terminal":
+        if use_browser or use_latex:
+            raise ValueError("--style terminal does not support browser or LaTeX reels")
+        return _render_terminal(cfg, tmp, script, theme, seed, ffmpeg)
     if cfg.style == "modern":
         if use_browser or use_latex:
             raise ValueError(
@@ -327,7 +346,9 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
             )
         return _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg)
     if cfg.highlights or cfg.show_lines or cfg.choices or cfg.ask or cfg.cues:
-        raise ValueError("Highlights, line selection and questions need --style modern")
+        raise ValueError(
+            "Highlights, line selection and questions need --style modern or terminal"
+        )
 
     mono = cfg.font or find_font("monospace")
     layout = compute_layout(cfg.size[0], cfg.size[1], cfg.font_size, mono, use_latex)
@@ -473,6 +494,60 @@ def _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg) -> ReelResul
     logger.info("Reel: %.1fs at %dfps", story.duration, cfg.fps)
     frames = _write(cfg, tmp, cfg.size, story, seed, ffmpeg, renderer.frame, 0.0)
     return ReelResult(Path(cfg.output).expanduser(), story.duration, frames, exit_code)
+
+
+def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
+    """A shell session: commands typed with live syntax colors and really run."""
+    if cfg.show_lines or cfg.choices:
+        raise ValueError("--show-lines and --choices are for --style modern")
+    commands = session_commands(script)
+    if not commands:
+        raise ValueError("The session has no commands (one per line, '#' for notes)")
+    if not 0 <= cfg.preroll <= len(commands):
+        raise ValueError(
+            f"--preroll must be between 0 and {len(commands)} (the number of commands)"
+        )
+    highlights = [parse_shell_highlight(spec) for spec in cfg.highlights]
+    mono = cfg.font or find_font("monospace")
+    font_px, cols, rows = shell_geometry(cfg.size, mono, cfg.font_size)
+    logger.info("Terminal is %d columns x %d rows", cols, rows)
+    source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
+    steps = run_session(commands, source, cols, rows, cfg.run_timeout)
+    for number, step in enumerate(steps, 1):
+        if step.exit_code:
+            logger.warning(
+                "Command %d exited with %s; its output is shown", number, step.exit_code
+            )
+    user = theme.prompt.split("@")[0]
+    story = plan_shell(
+        steps,
+        shell_colors(theme),
+        theme.ansi,
+        f"{user} > ",
+        highlights,
+        cfg.ask,
+        seed,
+        cfg.cues,
+        cfg.preroll,
+        speed=cfg.pacing.speed,
+    )
+    renderer = ShellRenderer(
+        theme,
+        cfg.size,
+        story,
+        highlights,
+        len(steps),
+        title=cfg.title,
+        window_title=cfg.subtitle or f"{theme.prompt}: ~",
+        ask=cfg.ask,
+        mono_path=mono,
+        mono_bold_path=None if cfg.font else find_font("monospace:bold"),
+        font_size=font_px,
+    )
+    logger.info("Reel: %.1fs at %dfps", story.duration, cfg.fps)
+    preview_at = max(0.0, story.duration - 1.0)
+    frames = _write(cfg, tmp, cfg.size, story, seed, ffmpeg, renderer.frame, preview_at)
+    return ReelResult(Path(cfg.output).expanduser(), story.duration, frames)
 
 
 def _write(cfg, tmp, size, timeline, seed, ffmpeg, draw, preview_at) -> int:
