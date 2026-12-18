@@ -20,7 +20,8 @@ from type_simulator.reel.themes import RGB, Theme
 
 logger = logging.getLogger(__name__)
 
-WrappedRow = Tuple[int, Tuple[Run, ...]]
+# (step, runs, continues the row above: this is the wrapped rest of a longer line)
+WrappedRow = Tuple[int, Tuple[Run, ...], bool]
 
 
 def wrap_row(row: Row, cols: int) -> List[WrappedRow]:
@@ -32,12 +33,12 @@ def wrap_row(row: Row, cols: int) -> List[WrappedRow]:
     for text, color, bold, underline in runs:
         while text:
             if used == cols:
-                out.append((step, tuple(current)))
+                out.append((step, tuple(current), bool(out)))
                 current, used = [], 0
             piece, text = text[: cols - used], text[cols - used :]
             current.append((piece, color, bold, underline))
             used += len(piece)
-    out.append((step, tuple(current)))
+    out.append((step, tuple(current), bool(out)))
     return out
 
 
@@ -58,7 +59,7 @@ def visible_rows(
     if frame.cursor is not None:
         r, c = last_start + frame.cursor // cols, frame.cursor % cols
         while r >= len(wrapped):
-            wrapped.append((frame.lines[-1][0] if frame.lines else -1, ()))
+            wrapped.append((frame.lines[-1][0] if frame.lines else -1, (), True))
         cursor = (r, c)
     skip = max(0, len(wrapped) - rows)
     if cursor:
@@ -72,13 +73,24 @@ def row_text(row: WrappedRow) -> str:
 
 def locate(
     highlight: ShellHighlight, visible: Sequence[WrappedRow], steps: int
-) -> Optional[Tuple[int, int, int]]:
-    """(row, first column, end column) of the highlight's text on screen, if it is there."""
+) -> List[Tuple[int, int, int]]:
+    """
+    Where the highlight's text is on screen: (row, first column, end column) pieces,
+    one per screen row, since a long line wraps. Empty if the text isn't there (yet).
+    """
     target = highlight.step if highlight.step >= 0 else steps - 1
+    # Join wrapped rows back into the lines the program printed
+    lines: List[List[int]] = []
     for r, row in enumerate(visible):
         if row[0] != target:
             continue
-        m = re.search(highlight.pattern, row_text(row))
+        if row[2] and lines and lines[-1][-1] == r - 1:
+            lines[-1].append(r)
+        else:
+            lines.append([r])
+    for rows in lines:
+        texts = [row_text(visible[r]) for r in rows]
+        m = re.search(highlight.pattern, "".join(texts))
         if not m:
             continue
         if m.re.groups:
@@ -87,9 +99,15 @@ def locate(
             a, b = m.span(1)
         else:
             a, b = m.span()
-        if b > a:
-            return r, a, b
-    return None
+        pieces, offset = [], 0
+        for r, text in zip(rows, texts):
+            lo, hi = max(a, offset), min(b, offset + len(text))
+            if hi > lo:
+                pieces.append((r, lo - offset, hi - offset))
+            offset += len(text)
+        if pieces:
+            return pieces
+    return []
 
 
 def shell_geometry(
@@ -308,34 +326,42 @@ class ShellRenderer:
         age = t - start
         if age < 0:
             return
-        found = locate(hl, visible, self.steps)
-        if not found:
+        pieces = locate(hl, visible, self.steps)
+        if not pieces:
             return
-        row, c0, c1 = found
         color = self.tones[hl.tone]
         pad = int(7 * self.scale)
-        x0, y0 = self._cell(row, c0)
-        x1 = x0 + (c1 - c0) * self.char_w
-        box = (int(x0) - pad, int(y0) + 2, int(x1) + pad, int(y0 + self.line_h) - 2)
-        w, h = box[2] - box[0], box[3] - box[1]
         amount = _ease(age / 0.25)
-        light = self._light(w, h, color)
-        if amount < 1:
-            light = light.point(lambda v: int(v * amount))
         m = int(48 * self.scale)
-        region = (box[0] - m, box[1] - m)
-        crop = img.crop((*region, region[0] + light.width, region[1] + light.height))
-        img.paste(ImageChops.add(crop, light), region)
-        ImageDraw.Draw(img).rounded_rectangle(
-            box,
-            radius=int(14 * self.scale),
-            outline=_mix(self.bg, color, amount),
-            width=max(3, int(5 * self.scale)),
-        )
+        boxes = []
+        for row, c0, c1 in pieces:
+            x0, y0 = self._cell(row, c0)
+            x1 = x0 + (c1 - c0) * self.char_w
+            box = (int(x0) - pad, int(y0) + 2, int(x1) + pad, int(y0 + self.line_h) - 2)
+            boxes.append((row, box))
+            light = self._light(box[2] - box[0], box[3] - box[1], color)
+            if amount < 1:
+                light = light.point(lambda v: int(v * amount))
+            region = (box[0] - m, box[1] - m)
+            crop = img.crop(
+                (*region, region[0] + light.width, region[1] + light.height)
+            )
+            img.paste(ImageChops.add(crop, light), region)
+        draw = ImageDraw.Draw(img)
+        for _, box in boxes:
+            draw.rounded_rectangle(
+                box,
+                radius=int(14 * self.scale),
+                outline=_mix(self.bg, color, amount),
+                width=max(3, int(5 * self.scale)),
+            )
         if hl.label:
-            self._place_chip(img, hl, row, box, color, age, visible)
+            row, box = boxes[0]
+            # a wrapped match: keep the chip off the rows the box covers
+            taken = {r for r, _ in boxes}
+            self._place_chip(img, hl, row, box, color, age, visible, taken)
 
-    def _place_chip(self, img, hl, row, box, color, age, visible) -> None:
+    def _place_chip(self, img, hl, row, box, color, age, visible, taken) -> None:
         chip = self._chip(hl.label, color)
         right = self.width - int(110 * self.scale)
         x0 = right - chip.width
@@ -344,7 +370,7 @@ class ShellRenderer:
             if not 0 <= r < len(visible):
                 return False
             text_end = self.margin + len(row_text(visible[r]).rstrip()) * self.char_w
-            if r == row:
+            if r in taken:
                 text_end = max(text_end, box[2])
             return text_end + 18 * self.scale < x0
 

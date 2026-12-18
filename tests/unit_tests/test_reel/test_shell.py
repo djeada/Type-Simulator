@@ -223,9 +223,14 @@ def test_long_lines_wrap_and_keep_their_styles():
     rows = wrap_row(
         (0, (run("abcd", color=(1, 1, 1)), run("efghij", color=(2, 2, 2)))), 4
     )
-    assert [("".join(r[0] for r in runs)) for _, runs in rows] == ["abcd", "efgh", "ij"]
+    assert [("".join(r[0] for r in runs)) for _, runs, _ in rows] == [
+        "abcd",
+        "efgh",
+        "ij",
+    ]
+    assert [cont for *_, cont in rows] == [False, True, True]  # the rest of one line
     assert rows[1][1][0][1] == (2, 2, 2)
-    assert wrap_row((0, ()), 5) == [(0, ())]
+    assert wrap_row((0, ()), 5) == [(0, (), False)]
     assert len(wrap_row((0, (run("abcd"),)), 4)) == 1  # exactly full: no empty row
 
 
@@ -239,18 +244,32 @@ def test_terminal_scrolls_and_the_cursor_follows_the_last_line():
     assert cursor == (4, 1)  # offset 9 in a 4-wide line: third row, column 1
 
 
+def screen(*lines, cols=40):
+    rows = []
+    for step, text in lines:
+        rows += wrap_row((step, (run(text),)), cols)
+    return rows
+
+
 def test_highlight_finds_group_one_on_the_right_step():
-    visible = [
-        (0, (run("$ ls"),)),
-        (0, (run("real 1s"),)),
-        (1, (run("real 3s"),)),
-    ]
+    visible = screen((0, "$ ls"), (0, "real 1s"), (1, "real 3s"))
     hl = parse_shell_highlight(r"2:real (\d)s|bad|x")
-    assert locate(hl, visible, steps=2) == (2, 5, 6)
-    assert locate(parse_shell_highlight(r"1:real (\d)s|bad|x"), visible, 2) == (1, 5, 6)
-    assert locate(parse_shell_highlight(r"nothing|bad|x"), visible, 2) is None
+    assert locate(hl, visible, steps=2) == [(2, 5, 6)]
+    assert locate(parse_shell_highlight(r"1:real (\d)s|bad|x"), visible, 2) == [
+        (1, 5, 6)
+    ]
+    assert locate(parse_shell_highlight(r"nothing|bad|x"), visible, 2) == []
     # no step given: the last command
-    assert locate(parse_shell_highlight(r"real (\d)s|bad|x"), visible, 2) == (2, 5, 6)
+    assert locate(parse_shell_highlight(r"real (\d)s|bad|x"), visible, 2) == [(2, 5, 6)]
+
+
+def test_highlight_follows_a_line_that_wrapped():
+    # the match starts at column 7 of a 12-column screen and spans three rows
+    visible = screen((0, "ERROR: heap-buffer-overflow now"), (0, "next"), cols=12)
+    hl = parse_shell_highlight(r"(heap-buffer-overflow)|bad|x")
+    assert locate(hl, visible, 1) == [(0, 7, 12), (1, 0, 12), (2, 0, 3)]
+    # a match must not leak into the next printed line
+    assert locate(parse_shell_highlight(r"(overflow now next)|bad|x"), visible, 1) == []
 
 
 def test_renderer_draws_the_highlight_only_after_it_starts():
