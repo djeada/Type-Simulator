@@ -298,6 +298,13 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             "video opens (open on the result).",
         )
         reel.add_argument(
+            "--highlight-hold",
+            type=float,
+            default=0.0,
+            help="terminal: seconds a highlight stays before it fades out (default 0: "
+            "it stays while its text is on screen). A few seconds keeps the screen clean.",
+        )
+        reel.add_argument(
             "--workdir",
             help="terminal: folder whose files the commands can use (default: the "
             "folder of --input). The commands run in a scratch copy.",

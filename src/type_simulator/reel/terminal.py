@@ -140,8 +140,13 @@ class TerminalBuffer:
             # Cursor home: animations redraw from the top, so start a fresh screen
             self.clear()
         elif final == "K":
-            # Erase line: treat as clearing the current line
+            if params in ("", "0") and not self._pending_cr:
+                # Erase from the cursor to the end of the line. The cursor is at the
+                # end of the text, so there is nothing to erase (compilers send this
+                # after every colored word); after a carriage return it is the whole line.
+                return
             self.lines[-1] = []
+            self._pending_cr = False
         # Cursor movement and other sequences are ignored
 
     def _handle_sgr(self, params: str) -> None:

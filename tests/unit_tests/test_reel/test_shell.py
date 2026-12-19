@@ -107,6 +107,13 @@ def test_highlight_spec():
 # --------------------------------------------------------------------------- #
 # running
 # --------------------------------------------------------------------------- #
+def test_sanitizer_reports_do_not_show_the_scratch_folder(tmp_path):
+    steps = run_session(["echo $ASAN_OPTIONS $LC_ALL"], tmp_path, 60, 10)
+    out = "".join(t for _, t in steps[0].chunks)
+    assert "strip_path_prefix=/" in out and "reel-shell-" in out  # the scratch folder
+    assert out.strip().endswith("C.UTF-8")
+
+
 def test_session_runs_in_a_scratch_copy_through_a_terminal(tmp_path):
     (tmp_path / "data.txt").write_text("hello\n")
     steps = run_session(
@@ -291,8 +298,56 @@ def test_renderer_draws_the_highlight_only_after_it_starts():
     after = renderer.frame(3.6)
     assert before.size == (540, 960)
     assert ImageChops.difference(before, after).getbbox() is not None
+
     asked = renderer.frame(5.6)
     assert ImageChops.difference(after, asked).getbbox() is not None
+
+
+def two_label_setup(hold=0.0):
+    steps = [step("echo hi", "hi there\n1\n2\n3\n4\n5\n")]
+    hls = [
+        parse_shell_highlight("1:^(hi)|good|first"),
+        parse_shell_highlight("1:(there)$|bad|second"),
+    ]
+    story = plan_of(steps, highlights=hls, cues={"hl1": 3.0, "hl2": 3.0})
+    shown = ShellRenderer(THEME, (540, 960), story, hls, 1, hold=hold, mono_path=None)
+    bare = ShellRenderer(THEME, (540, 960), story, [], 1, mono_path=None)
+    return shown, bare
+
+
+def test_labels_of_highlights_on_one_row_do_not_overlap():
+    shown, _ = two_label_setup()
+    shown.frame(4.0)
+    first, second = shown._placed
+    apart = (
+        first[0] >= second[2]
+        or second[0] >= first[2]
+        or first[1] >= second[3]
+        or second[1] >= first[3]
+    )
+    assert apart
+
+
+def test_a_highlight_fades_out_after_its_hold():
+    shown, bare = two_label_setup(hold=1.0)
+    assert ImageChops.difference(shown.frame(3.6), bare.frame(3.6)).getbbox()
+    assert ImageChops.difference(shown.frame(5.0), bare.frame(5.0)).getbbox() is None
+    keeps, bare = two_label_setup(hold=0.0)  # by default it stays
+    assert ImageChops.difference(keeps.frame(5.0), bare.frame(5.0)).getbbox()
+
+
+def test_footer_is_drawn_below_the_caption():
+    steps = [step("echo hi", "hi there\n")]
+    story = plan_of(steps)
+
+    def render(footer):
+        return ShellRenderer(
+            THEME, (540, 960), story, [], 1, footer=footer, mono_path=None
+        ).frame(1.0)
+
+    box = ImageChops.difference(render(None), render("@djeada")).getbbox()
+    assert box is not None
+    assert box[1] > 960 * 0.75  # in the lower part, clear of the terminal
 
 
 def test_geometry_gives_about_forty_columns():

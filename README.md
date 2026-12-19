@@ -272,7 +272,7 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--style` | `classic` (default), `modern` or `terminal` (see below) |
 | `--show-lines`, `--hook`, `--choices` | Modern style only |
 | `--highlight`, `--ask`, `--cues` | Modern and terminal styles |
-| `--preroll`, `--workdir` | Terminal style only |
+| `--preroll`, `--workdir`, `--highlight-hold` | Terminal style only |
 | `--prompt` | Shell prompt shown, e.g. `neo@matrix` |
 | `--duration` | Scale typing speed so the video lasts about N seconds |
 | `--profile`, `--speed`, `--variance` | Typing rhythm (defaults are tuned for reels) |
@@ -325,6 +325,7 @@ Browser and LaTeX reels keep the classic style.
 - program output exactly as a terminal shows it: tools run on a pseudo-terminal, so compilers and `ls` print their colors, and tab stops are 8 columns wide,
 - `--preroll N` opens with the first N commands already finished on screen, so the video starts on the result,
 - `--highlight 'STEP:REGEX|good/bad/note|label'` draws a glowing box and label chip on top of the first match of the regex in the output (or the command line) of command number STEP (default: the last). If the regex has a group, only the group is boxed, e.g. `2:real\s+(\S+)|good|-O2`,
+- `--highlight-hold 6` lets each highlight fade out after 6 seconds, so only the recent ones are on screen (default: they stay while their text is visible); labels never overlap each other,
 - `--title` is a caption under the terminal (`*starred words*` use the accent color) and `--ask` a closing question,
 - `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` follows a narration: when typing of command 2 starts, when each highlight and the question appear, and the end. Typing speeds up to fit before the next cue; output arrives at its real pace (waits are capped at 4 s).
 
@@ -332,7 +333,7 @@ Browser and LaTeX reels keep the classic style.
 printf '%s\n' 'g++ -O2 loop.cpp -o fast' 'time ./fast' \
               'g++ -O0 loop.cpp -o slow' 'time ./slow' > session.sh
 python -m src.main --mode reel --style terminal --input session.sh --output loop.mp4 \
-    --preroll 2 --prompt adam@dev --title "Same code. *Thousands* of times faster" \
+    --preroll 2 --prompt neo@matrix --title "Same code. *Thousands* of times faster" \
     --highlight '2:real\s+(\S+)|good|-O2' --highlight '4:real\s+(\S+)|bad|-O0' \
     --ask "O2 or O3?"
 ```

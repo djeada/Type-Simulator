@@ -201,6 +201,7 @@ def run_reel(args, text: str, pacing_values=None) -> None:
         ask=args.ask,
         cues=cues,
         preroll=args.preroll,
+        highlight_hold=args.highlight_hold,
         workdir=Path(args.workdir).expanduser() if args.workdir else None,
         prompt=args.prompt,
         title=args.title,

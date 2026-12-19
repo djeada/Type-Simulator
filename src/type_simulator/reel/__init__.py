@@ -113,6 +113,8 @@ class ReelConfig:
     cues: Optional[Dict[str, float]] = None
     # Terminal style: commands already run and on screen when the reel opens
     preroll: int = 0
+    # Terminal style: seconds before a highlight fades out (0: it stays)
+    highlight_hold: float = 0.0
     workdir: Optional[Path] = None  # folder whose files the session's commands can use
 
 
@@ -540,6 +542,8 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
         title=cfg.title,
         window_title=cfg.subtitle or f"{theme.prompt}: ~",
         ask=cfg.ask,
+        footer=cfg.footer,
+        hold=cfg.highlight_hold,
         mono_path=mono,
         mono_bold_path=None if cfg.font else find_font("monospace:bold"),
         font_size=font_px,

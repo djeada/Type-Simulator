@@ -230,6 +230,29 @@ class StepRun:
         return word in self.files
 
 
+SANITIZER_VARS = (
+    "ASAN_OPTIONS",
+    "UBSAN_OPTIONS",
+    "LSAN_OPTIONS",
+    "TSAN_OPTIONS",
+    "MSAN_OPTIONS",
+)
+
+
+def session_env(cwd: Path) -> Dict[str, str]:
+    """
+    Environment of the session's commands: English messages and decimal points whatever
+    the user's locale, and sanitizer reports that name files like the compiler does
+    (`main.cpp:7`) and not by the path of the scratch folder.
+    """
+    env = {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+    strip = f"strip_path_prefix={cwd}/"
+    for name in SANITIZER_VARS:
+        old = os.environ.get(name)
+        env[name] = f"{strip}:{old}" if old else strip
+    return env
+
+
 def run_session(
     commands: Sequence[str],
     source_dir: Optional[Path],
@@ -257,8 +280,7 @@ def run_session(
                 timeout,
                 cols,
                 rows,
-                # English messages and decimal points, whatever the user's locale
-                extra_env={"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"},
+                extra_env=session_env(cwd),
                 use_pty=True,
             )
             step.chunks, step.exit_code = result.chunks, result.exit_code

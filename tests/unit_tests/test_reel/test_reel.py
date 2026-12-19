@@ -40,6 +40,20 @@ def test_terminal_carriage_return_redraws_line():
     assert _text(term) == ["loading 100%", "done"]
 
 
+def test_terminal_erase_to_end_of_line_keeps_the_text_before_the_cursor():
+    # gcc sends ESC[K after every colored word and a hyperlink around the option
+    term = TerminalBuffer(THEME.ansi)
+    term.feed(
+        "\x1b[01m\x1b[Kfile.c:\x1b[m\x1b[K warning: \x1b[01;35m\x1b[K"
+        "\x1b]8;;https://example.org\x07[-Wx]\x1b]8;;\x07\x1b[m\x1b[K\r\nnext"
+    )
+    assert _text(term) == ["file.c: warning: [-Wx]", "next"]
+    # after a carriage return the whole line is redrawn
+    term = TerminalBuffer(THEME.ansi)
+    term.feed("old text\r\x1b[Knew")
+    assert _text(term) == ["new"]
+
+
 def test_terminal_escape_split_across_chunks():
     term = TerminalBuffer(THEME.ansi)
     term.feed("a\x1b[3")

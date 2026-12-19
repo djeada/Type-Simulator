@@ -139,6 +139,8 @@ class ShellRenderer:
         title: Optional[str] = None,
         window_title: Optional[str] = None,
         ask: Optional[str] = None,
+        footer: Optional[str] = None,
+        hold: float = 0.0,
         mono_path: Optional[str] = None,
         mono_bold_path: Optional[str] = None,
         cols: int = 40,
@@ -147,6 +149,9 @@ class ShellRenderer:
         self.theme, self.story = theme, story
         self.highlights, self.steps = list(highlights), steps
         self.title, self.window_title, self.ask = title, window_title, ask
+        self.footer = footer
+        self.hold = hold
+        self._placed: List[Tuple[float, float, float, float]] = []  # chips of a frame
         self.width, self.height = size
         self.scale = self.width / 1080
         s = self.scale
@@ -197,6 +202,16 @@ class ShellRenderer:
             )
         if self.title:
             self._draw_caption(draw)
+        if self.footer:
+            # above the part of the screen that Shorts covers with its own buttons
+            font = _load_font(self.sans, int(36 * s))
+            draw.text(
+                (self.width // 2, int(self.height * 0.835)),
+                self.footer,
+                font=font,
+                fill=self.theme.titlebar_fg,
+                anchor="mm",
+            )
 
     def _caption_lines(self) -> Tuple[List[List[Tuple[str, bool]]], int]:
         size = int(66 * self.scale)
@@ -326,12 +341,17 @@ class ShellRenderer:
         age = t - start
         if age < 0:
             return
+        fade = 1.0
+        if self.hold > 0:
+            fade = 1.0 - _clamp((age - self.hold) / 0.3)
+            if fade <= 0:
+                return
         pieces = locate(hl, visible, self.steps)
         if not pieces:
             return
         color = self.tones[hl.tone]
         pad = int(7 * self.scale)
-        amount = _ease(age / 0.25)
+        amount = _ease(age / 0.25) * fade
         m = int(48 * self.scale)
         boxes = []
         for row, c0, c1 in pieces:
@@ -359,14 +379,30 @@ class ShellRenderer:
             row, box = boxes[0]
             # a wrapped match: keep the chip off the rows the box covers
             taken = {r for r, _ in boxes}
-            self._place_chip(img, hl, row, box, color, age, visible, taken)
+            self._place_chip(img, hl, row, box, color, age, visible, taken, fade)
 
-    def _place_chip(self, img, hl, row, box, color, age, visible, taken) -> None:
+    def _place_chip(
+        self, img, hl, row, box, color, age, visible, taken, fade=1.0
+    ) -> None:
         chip = self._chip(hl.label, color)
         right = self.width - int(110 * self.scale)
         x0 = right - chip.width
 
-        def free(r: int) -> bool:
+        def center(r: int) -> float:
+            return self.top + r * self.line_h + self.line_h / 2
+
+        def rect(r: int) -> Tuple[float, float, float, float]:
+            cy = center(r)
+            return x0, cy - chip.height / 2, x0 + chip.width, cy + chip.height / 2
+
+        def clear(r: int) -> bool:  # not on top of a chip that is already there
+            a = rect(r)
+            return all(
+                a[0] >= b[2] or b[0] >= a[2] or a[1] >= b[3] or b[1] >= a[3]
+                for b in self._placed
+            )
+
+        def free(r: int) -> bool:  # not on top of the text either
             if not 0 <= r < len(visible):
                 return False
             text_end = self.margin + len(row_text(visible[r]).rstrip()) * self.char_w
@@ -374,15 +410,19 @@ class ShellRenderer:
                 text_end = max(text_end, box[2])
             return text_end + 18 * self.scale < x0
 
-        target = next((r for r in (row, row + 1, row - 1) if free(r)), row)
-        cy = self.top + target * self.line_h + self.line_h / 2
+        # the closest row first, preferring the ones below
+        near = sorted(range(len(visible)), key=lambda r: (abs(r - row), r < row))
+        target = next((r for r in near if free(r) and clear(r)), None)
+        if target is None:  # crowded: at least don't cover another chip
+            target = next((r for r in near if clear(r)), row)
+        self._placed.append(rect(target))
         _paste(
             img,
             chip,
             x0 + chip.width / 2,
-            cy,
+            center(target),
             scale=_pop((age - 0.1) / 0.3),
-            alpha=_clamp((age - 0.1) / 0.12),
+            alpha=_clamp((age - 0.1) / 0.12) * fade,
         )
 
     def _ask_chip(self) -> Optional[Image.Image]:
@@ -417,6 +457,7 @@ class ShellRenderer:
         cursor_on = frame.cursor is not None and (since < 0.5 or (t % 1.0) < 0.55)
         img = self._base(idx, cursor_on).copy()
         visible, _ = self._layout(idx)
+        self._placed = []
         for hl, start in zip(self.highlights, self.story.highlight_at):
             self._highlight(img, hl, start, t, visible)
         if (
