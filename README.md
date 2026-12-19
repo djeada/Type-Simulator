@@ -268,7 +268,11 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | Option | Description |
 |--------|-------------|
 | `--title`, `--subtitle`, `--footer` | Text above and below the terminal |
-| `--theme` | `hacker` (default, green with scanlines), `dracula`, `monokai`, `nord` |
+| `--theme` | `hacker` (classic default, green with scanlines), `dracula`, `monokai`, `nord`, `aurora` (modern default) |
+| `--style` | `classic` (default), `modern` or `terminal` (see below) |
+| `--show-lines`, `--hook`, `--choices` | Modern style only |
+| `--highlight`, `--ask`, `--cues` | Modern and terminal styles |
+| `--preroll`, `--workdir`, `--highlight-hold`, `--session-cache` | Terminal style only |
 | `--prompt` | Shell prompt shown, e.g. `neo@matrix` |
 | `--duration` | Scale typing speed so the video lasts about N seconds |
 | `--profile`, `--speed`, `--variance` | Typing rhythm (defaults are tuned for reels) |
@@ -287,6 +291,53 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--browser-zoom` | Page zoom; above 1 the page renders larger, like on a phone |
 | `--no-live-preview` | For `.tex` files, don't show the live PDF preview |
 | `--latex-engine` | `pdflatex` (default), `xelatex` or `lualatex` for the preview and the final compile |
+
+#### Modern style
+
+`--style modern` is built for short videos that have to hold a viewer. Instead of typing a whole file into vim, it:
+
+1. opens on the program's result (`--hook result`, default) or on the code with guesses to pick from (`--hook code --choices 6,9,12`),
+2. types only the lines you choose with `--show-lines`, large (the whole file is still compiled and run),
+3. stops on each `--highlight` as soon as its lines are on screen, dims the rest and labels them,
+4. runs the program and shows results such as `vector: 108 ms` / `list: 3450 ms` as bars with a "31× slower" badge,
+5. closes with the `--ask` question and fades back into the first frame, so it loops.
+
+To follow a narration, `--cues` gives the second at which each step starts: `focus1`, `focus2`... (highlights in the order given), `result`, `ask` and `end`. Typing is fitted in before the step that needs it.
+
+A highlight is `LINES|good|bad|note|label`, optionally followed by `|code` to mark a piece of code inside those lines; line numbers are those of the file. In `--title`, `*starred words*` use the accent color. With `--hook code`, the first range of `--show-lines` is already on screen. The theme is `aurora` unless `--theme` says otherwise.
+
+```bash
+python -m src.main --mode reel --style modern --input vec.cpp --output vec.mp4 \
+    --title "Why is the list *this slow?*" --ask "So when does a list win?" \
+    --show-lines 25-27,30-32 \
+    --highlight "25-27|good|Neighbors in memory" \
+    --highlight "30-32|bad|Jumps all over memory|walk_to(l, x)" \
+    --run-cmd "g++ -O2 -std=c++20 {file} && ./a.out"
+```
+
+Browser and LaTeX reels keep the classic style.
+
+#### Terminal style
+
+`--style terminal` records a shell session instead of a file being edited. `--input` lists commands, one per line (blank lines and `#` notes are skipped). The commands are really run, one after another like in one shell, in a scratch copy of the folder of the session file (or `--workdir`), so your folder stays clean. The result looks like a modern shell on a black screen (the `fish` theme is the default):
+
+- an orange prompt, and the command being typed is colored while you watch: commands in blue, options and arguments in cyan, existing files underlined, quotes, operators and unknown commands (red), plus a grey suggestion from the commands typed earlier in the session,
+- program output exactly as a terminal shows it: tools run on a pseudo-terminal, so compilers and `ls` print their colors, and tab stops are 8 columns wide,
+- `--preroll N` opens with the first N commands already finished on screen, so the video starts on the result,
+- `--highlight 'STEP:REGEX|good/bad/note|label'` draws a glowing box and label chip on top of the first match of the regex in the output (or the command line) of command number STEP (default: the last). If the regex has a group, only the group is boxed, e.g. `2:real\s+(\S+)|good|-O2`,
+- `--highlight-hold 6` lets each highlight fade out after 6 seconds, so only the recent ones are on screen (default: they stay while their text is visible); labels never overlap each other,
+- `--session-cache session.json` keeps what the commands printed the first time and shows the same output on every rebuild, so timings and numbers in a narrated video don't change between renders (delete the file to run the commands again),
+- `--title` is a caption under the terminal (`*starred words*` use the accent color) and `--ask` a closing question,
+- `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` follows a narration: when typing of command 2 starts, when each highlight and the question appear, and the end. Typing speeds up to fit before the next cue; output arrives at its real pace (waits are capped at 4 s).
+
+```bash
+printf '%s\n' 'g++ -O2 loop.cpp -o fast' 'time ./fast' \
+              'g++ -O0 loop.cpp -o slow' 'time ./slow' > session.sh
+python -m src.main --mode reel --style terminal --input session.sh --output loop.mp4 \
+    --preroll 2 --prompt neo@matrix --title "Same code. *Thousands* of times faster" \
+    --highlight '2:real\s+(\S+)|good|-O2' --highlight '4:real\s+(\S+)|bad|-O0' \
+    --ask "O2 or O3?"
+```
 
 #### LaTeX with a live PDF preview
 

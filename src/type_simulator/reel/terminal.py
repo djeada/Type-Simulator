@@ -35,8 +35,9 @@ def _xterm_256(n: int, palette: List[RGB]) -> RGB:
 class TerminalBuffer:
     """Accumulates styled lines; the last line is the one being written."""
 
-    def __init__(self, palette: List[RGB]):
+    def __init__(self, palette: List[RGB], tab_width: int = TAB_WIDTH):
         self.palette = palette
+        self.tab_width = tab_width
         self.lines: List[List[Run]] = [[]]
         self._color: Optional[RGB] = None
         self._color_index: Optional[int] = None
@@ -96,7 +97,7 @@ class TerminalBuffer:
                 self._pending_cr = True
             elif ch == "\t":
                 col = sum(len(r[0]) for r in self.lines[-1]) + len(buf)
-                buf.append(" " * (TAB_WIDTH - col % TAB_WIDTH))
+                buf.append(" " * (self.tab_width - col % self.tab_width))
             elif ch == "\b":
                 self._flush(buf)
                 self._backspace()
@@ -139,8 +140,13 @@ class TerminalBuffer:
             # Cursor home: animations redraw from the top, so start a fresh screen
             self.clear()
         elif final == "K":
-            # Erase line: treat as clearing the current line
+            if params in ("", "0") and not self._pending_cr:
+                # Erase from the cursor to the end of the line. The cursor is at the
+                # end of the text, so there is nothing to erase (compilers send this
+                # after every colored word); after a carriage return it is the whole line.
+                return
             self.lines[-1] = []
+            self._pending_cr = False
         # Cursor movement and other sequences are ignored
 
     def _handle_sgr(self, params: str) -> None:
