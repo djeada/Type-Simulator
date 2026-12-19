@@ -10,6 +10,7 @@ This module is pure logic; ``render_shell`` draws it.
 """
 
 import logging
+import json
 import os
 import random
 import re
@@ -287,6 +288,70 @@ def run_session(
             if result.timed_out:
                 logger.warning("'%s' was stopped after %ss", command, timeout)
             steps.append(step)
+    return steps
+
+
+def save_session(path: Path, steps: Sequence[StepRun], cols: int, rows: int) -> None:
+    data = {
+        "cols": cols,
+        "rows": rows,
+        "steps": [
+            {
+                "command": s.command,
+                "files": sorted(s.files),
+                "chunks": [[t, text] for t, text in s.chunks],
+                "exit_code": s.exit_code,
+            }
+            for s in steps
+        ],
+    }
+    Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def load_session(
+    path: Path, commands: Sequence[str], cols: int, rows: int
+) -> Optional[List[StepRun]]:
+    """The saved run of exactly these commands at this screen size, or None."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        steps = [
+            StepRun(
+                s["command"],
+                frozenset(s["files"]),
+                [(float(t), text) for t, text in s["chunks"]],
+                s["exit_code"],
+            )
+            for s in data["steps"]
+        ]
+        same = (data["cols"], data["rows"]) == (cols, rows)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return steps if same and [s.command for s in steps] == list(commands) else None
+
+
+def run_session_cached(
+    commands: Sequence[str],
+    source_dir: Optional[Path],
+    cols: int,
+    rows: int,
+    timeout: float = 30.0,
+    cache: Optional[Path] = None,
+) -> List[StepRun]:
+    """
+    `run_session`, but with `cache` the output of the first run is kept in that file
+    and shown again on later renders (while the commands and screen size stay the
+    same), so a rebuilt video shows the same timings and numbers. Delete the file to
+    run the commands again.
+    """
+    if cache is not None:
+        steps = load_session(cache, commands, cols, rows)
+        if steps is not None:
+            logger.info("Using the output saved in %s", cache)
+            return steps
+    steps = run_session(commands, source_dir, cols, rows, timeout)
+    if cache is not None:
+        save_session(cache, steps, cols, rows)
+        logger.info("Saved the output of the commands in %s", cache)
     return steps
 
 

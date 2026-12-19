@@ -14,9 +14,11 @@ from type_simulator.reel.shell import (
     ShellFrame,
     StepRun,
     ghost_for,
+    load_session,
     parse_shell_highlight,
     plan_shell,
     run_session,
+    run_session_cached,
     session_commands,
     shell_colors,
     tokenize,
@@ -107,6 +109,20 @@ def test_highlight_spec():
 # --------------------------------------------------------------------------- #
 # running
 # --------------------------------------------------------------------------- #
+def test_session_cache_shows_the_same_output_on_a_rebuild(tmp_path):
+    cache = tmp_path / "out" / "session.json"
+    cache.parent.mkdir()
+    commands = ["date +%s%N"]  # different on every run
+    first = run_session_cached(commands, tmp_path, 40, 10, cache=cache)
+    again = run_session_cached(commands, tmp_path, 40, 10, cache=cache)
+    assert first[0].chunks == again[0].chunks and cache.exists()
+    # other commands or another screen size are not served from the cache
+    other = run_session_cached(["echo x"], tmp_path, 40, 10, cache=cache)
+    assert "".join(t for _, t in other[0].chunks).strip() == "x"
+    assert load_session(cache, ["echo x"], 80, 10) is None
+    assert load_session(tmp_path / "missing.json", ["echo x"], 40, 10) is None
+
+
 def test_sanitizer_reports_do_not_show_the_scratch_folder(tmp_path):
     steps = run_session(["echo $ASAN_OPTIONS $LC_ALL"], tmp_path, 60, 10)
     out = "".join(t for _, t in steps[0].chunks)

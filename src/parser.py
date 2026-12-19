@@ -305,6 +305,12 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             "it stays while its text is on screen). A few seconds keeps the screen clean.",
         )
         reel.add_argument(
+            "--session-cache",
+            help="terminal: file where the output of the commands is kept the first "
+            "time and reused afterwards, so a rebuilt video shows the same timings "
+            "and numbers. Delete it to run the commands again.",
+        )
+        reel.add_argument(
             "--workdir",
             help="terminal: folder whose files the commands can use (default: the "
             "folder of --input). The commands run in a scratch copy.",

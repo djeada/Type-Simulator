@@ -41,7 +41,7 @@ from type_simulator.reel.runner import (
 from type_simulator.reel.shell import (
     parse_shell_highlight,
     plan_shell,
-    run_session,
+    run_session_cached,
     session_commands,
     shell_colors,
 )
@@ -115,6 +115,8 @@ class ReelConfig:
     preroll: int = 0
     # Terminal style: seconds before a highlight fades out (0: it stays)
     highlight_hold: float = 0.0
+    # Terminal style: file that keeps the commands' output for repeatable rebuilds
+    session_cache: Optional[Path] = None
     workdir: Optional[Path] = None  # folder whose files the session's commands can use
 
 
@@ -514,7 +516,9 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
     font_px, cols, rows = shell_geometry(cfg.size, mono, cfg.font_size)
     logger.info("Terminal is %d columns x %d rows", cols, rows)
     source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
-    steps = run_session(commands, source, cols, rows, cfg.run_timeout)
+    steps = run_session_cached(
+        commands, source, cols, rows, cfg.run_timeout, cfg.session_cache
+    )
     for number, step in enumerate(steps, 1):
         if step.exit_code:
             logger.warning(
