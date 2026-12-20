@@ -14,6 +14,7 @@ from type_simulator.reel.runner import run_script
 from type_simulator.reel.shell import (
     ShellFrame,
     StepRun,
+    fish_prompt,
     ghost_for,
     load_session,
     parse_shell_highlight,
@@ -168,6 +169,26 @@ def text_of(frame):
     return ["".join(r[0] for r in runs) for _, runs in frame.lines]
 
 
+def test_fish_prompt_tracks_cursor_and_previous_exit_status():
+    prompt = fish_prompt(THEME)
+    user, host = THEME.prompt.split("@")
+    assert prompt == (
+        (user, THEME.ansi[10], True, False),
+        (f"@{host} ", THEME.fg, False, False),
+        ("~", THEME.path, True, False),
+        ("> ", THEME.fg, False, False),
+    )
+    failed = StepRun("false", frozenset(), exit_code=1)
+    story = plan_shell([failed, step("true")], COLORS, THEME.ansi, prompt, preroll=1)
+    prefix = f"{THEME.prompt} ~> "
+    first, last = story.keyframes[0][1], story.keyframes[-1][1]
+    assert text_of(first) == [prefix + "false", prefix]
+    assert first.cursor == last.cursor == len(prefix)
+    assert first.lines[-1][1][-1] == ("> ", COLORS.error, False, False)
+    assert last.lines[-1][1] == prompt
+    assert any(frame.cursor == len(prefix + "true") for _, frame in story.keyframes)
+
+
 def test_preroll_is_on_screen_at_the_start_and_the_rest_is_typed():
     steps = [step("echo one", "one\n"), step("echo two", "two\n")]
     story = plan_of(steps, preroll=1)
@@ -320,6 +341,49 @@ def test_renderer_draws_the_highlight_only_after_it_starts():
     assert ImageChops.difference(after, asked).getbbox() is not None
 
 
+def test_fish_selection_is_confined_to_its_cells_on_a_flat_background():
+    steps = [step("echo hi", "hi\n")]
+    hls = [parse_shell_highlight("1:^(hi)$|good|")]
+    story = plan_of(steps, highlights=hls, cues={"hl1": 3.0})
+    renderer = ShellRenderer(THEME, (540, 960), story, hls, 1)
+    before = renderer.frame(2.9, preview=True)
+    after = renderer.frame(3.6, preview=True)
+    top = renderer.top + renderer.line_h
+    left = renderer.margin
+    right = round(left + 2 * renderer.char_w)
+    bottom = top + renderer.line_h
+    assert ImageChops.difference(before, after).getbbox() == (left, top, right, bottom)
+    assert after.getpixel((left, top)) == THEME.ansi[10]
+    assert after.getpixel((right - 1, bottom - 1)) == THEME.ansi[10]
+    assert after.crop((0, 0, left, 960)).getcolors() == [(left * 960, THEME.window_bg)]
+
+
+def test_long_session_and_captions_keep_separate_rows():
+    question = "Which rows are still visible?"
+    story = plan_of(
+        [step("seq 100", "".join(f"{n}\n" for n in range(100)))], ask=question
+    )
+    renderer = ShellRenderer(
+        THEME,
+        (360, 640),
+        story,
+        [],
+        1,
+        title="Watch the *last* line",
+        window_title="Scrolling output",
+        ask=question,
+        footer="demo",
+    )
+    shown, cursor = renderer._layout(len(story.keyframes) - 1)
+    assert len(shown) == renderer.rows
+    assert cursor[0] == len(shown) - 1
+    assert renderer.top + len(shown) * renderer.line_h == renderer.caption_bottom
+    assert (
+        renderer.caption_bottom + int(640 * 0.03) + renderer._ask_sprite.height
+        < 640 * 0.84
+    )
+
+
 def two_label_setup(hold=0.0):
     steps = [step("echo hi", "hi there\n1\n2\n3\n4\n5\n")]
     hls = [
@@ -429,7 +493,8 @@ def test_terminal_dry_run_types_commands_without_execution(
             output=tmp_path / "frame.png",
             script="echo one\necho two",
             style="terminal",
-            prompt="me",
+            prompt="me@box",
+            workdir=tmp_path / "demo",
             run=run,
             fake_output=fake_output,
             session_cache=tmp_path / "session.json",
@@ -437,7 +502,8 @@ def test_terminal_dry_run_types_commands_without_execution(
             preview=True,
         )
     )
-    assert lines == ["me > echo one", "me > echo two", *expected, "me > "]
+    prompt = "me@box ~/demo> "
+    assert lines == [prompt + "echo one", prompt + "echo two", *expected, prompt]
 
 
 def test_terminal_reel_rejects_bad_input(tmp_path):

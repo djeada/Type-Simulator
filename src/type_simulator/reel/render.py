@@ -92,7 +92,7 @@ def _backdrop(size: Tuple[int, int], theme: Theme) -> Image.Image:
 
 
 def _draw_window(img, box, bar_h, title, font_path, theme: Theme) -> None:
-    """Shared window chrome for the modern editor and terminal."""
+    """Window chrome for the modern editor."""
     x0, y0, x1, y1 = box
     radius = int(bar_h * 0.35)
     shadow = Image.new("L", img.size)

@@ -349,16 +349,16 @@ Browser and LaTeX reels keep the classic style.
 
 With `--no-run`, the commands are typed without execution. With `--fake-output FILE`, the prepared text appears after the final command. Both options bypass the session cache.
 
-The default `fish` theme uses a dark terminal window.
+The default `fish` theme draws a full-screen terminal with a block cursor. The prompt shows `dev@linux ~>` or the name of the working directory, such as `dev@linux ~/reel>`. Set `--prompt neo@matrix` to change the user and host. A red `>` means the previous command failed. The styling is inspired by fish. Commands still run through Bash when available.
 
-- an orange prompt, and the command being typed is colored while you watch: commands in blue, options and arguments in cyan, existing files underlined, quotes, operators and unknown commands (red), plus a grey suggestion from the commands typed earlier in the session,
-- program output exactly as a terminal shows it: tools run on a pseudo-terminal, so compilers and `ls` print their colors, and tab stops are 8 columns wide,
-- `--preroll N` opens with the first N commands already finished on screen, so the video starts on the result,
-- `--highlight 'STEP:REGEX|good/bad/note|label'` draws a glowing box and label chip on top of the first match of the regex in the output (or the command line) of command number STEP (default: the last). If the regex has a group, only the group is boxed, e.g. `2:real\s+(\S+)|good|-O2`,
-- `--highlight-hold 6` lets each highlight fade out after 6 seconds, so only the recent ones are on screen (default: they stay while their text is visible); labels never overlap each other,
-- `--session-cache session.json` keeps what the commands printed the first time and shows the same output on every rebuild, so timings and numbers in a narrated video don't change between renders (delete the file to run the commands again),
-- `--title` is a caption under the terminal (`*starred words*` use the accent color) and `--ask` a closing question,
-- `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` follows a narration: when typing of command 2 starts, when each highlight and the question appear, and the end. Typing speeds up to fit before the next cue; output arrives at its real pace (waits are capped at 4 s).
+- Commands turn blue as you type. Arguments appear in cyan, existing paths are underlined, and unknown commands turn red. Gray suggestions come from earlier commands in the session.
+- Programs run in a pseudo-terminal on POSIX, so tools like `ls` and compilers can print their own colors. Tabs advance to the next eight-column stop.
+- `--preroll N` opens with the first N commands already finished on screen.
+- `--highlight 'STEP:REGEX|tone|label'` selects the first match in a command or its output. STEP defaults to the last command. Use `good`, `bad` or `note` for the tone. If the regex has a group, only the first group is selected. For example, `2:real\s+(\S+)|good|-O2` marks the elapsed time and adds `# -O2` where space permits.
+- `--highlight-hold 6` fades a selection after six seconds. By default it stays while the matching text is visible.
+- `--session-cache session.json` reuses recorded output for the same commands and terminal dimensions. Delete the file to run the commands again.
+- `--title` and `--subtitle` appear as shell comments above the session. Use `*starred words*` for emphasis. The closing question from `--ask` appears below the last prompt.
+- `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` times the second command, two highlights, the question and the end of the video in seconds. Typing speeds up to fit before the next cue. Output keeps its original timing with waits capped at four seconds.
 
 ```bash
 # Preview a syntax-colored listing and its result

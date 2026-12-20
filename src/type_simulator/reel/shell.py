@@ -20,7 +20,7 @@ import tempfile
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from type_simulator.reel.runner import run_script
 from type_simulator.reel.syntax import colorize, is_source_file
@@ -92,6 +92,17 @@ def shell_colors(theme: Theme) -> ShellColors:
         end=a[2],
         comment=a[8],
         ghost=theme.dim,
+    )
+
+
+def fish_prompt(theme: Theme, cwd: str = "~") -> Tuple[Run, ...]:
+    """fish's user@host, working directory and prompt marker."""
+    user, sep, host = theme.prompt.partition("@")
+    return (
+        (user, theme.ansi[10], True, False),
+        (f"{sep}{host} ", theme.fg, False, False),
+        (cwd, theme.path, True, False),
+        ("> ", theme.fg, False, False),
     )
 
 
@@ -454,7 +465,7 @@ def plan_shell(
     steps: Sequence[StepRun],
     colors: ShellColors,
     ansi: List[RGB],
-    prompt: str,
+    prompt: Union[str, Tuple[Run, ...]],
     highlights: Sequence[ShellHighlight] = (),
     ask: Optional[str] = None,
     seed: int = 0,
@@ -475,7 +486,16 @@ def plan_shell(
     language = language.lower()
     rng = random.Random(seed)
     story = ShellStory()
-    prompt_run: Run = (prompt, colors.prompt, False, False)
+    if isinstance(prompt, str):
+        prefix = failed = ((prompt, colors.prompt, False, False),)
+    elif prompt:
+        # A nonzero exit changes only the next prompt's marker.
+        prefix = prompt
+        marker, _, bold, underline = prefix[-1]
+        failed = prefix[:-1] + ((marker, colors.error, bold, underline),)
+    else:
+        prefix = failed = ()
+    prompt_width = sum(len(run[0]) for run in prefix)
     t = 0.0
     done: List[Row] = []
     history: List[str] = []
@@ -485,7 +505,8 @@ def plan_shell(
         story.keyframes.append((t, ShellFrame(tuple(rows), cursor)))
 
     def prompt_row(step: int, runs: Tuple[Run, ...] = ()) -> Row:
-        return (step, (prompt_run,) + runs)
+        head = failed if step and steps[step - 1].exit_code else prefix
+        return (step, head + runs)
 
     def finished_rows(i: int, buf: TerminalBuffer) -> List[Row]:
         runs = command_runs(steps[i].command, colors, steps[i].exists)
@@ -503,7 +524,7 @@ def plan_shell(
             story.step_end.append(0.0)
             continue
         if i == preroll:
-            emit(done + [prompt_row(i)], len(prompt))
+            emit(done + [prompt_row(i)], prompt_width)
             t = FIRST_HOLD
 
         # --- when typing starts ---
@@ -514,7 +535,7 @@ def plan_shell(
             start = FIRST_HOLD
         t = max(t, start)
         story.step_start.append(t)
-        emit(done + [prompt_row(i)], len(prompt))
+        emit(done + [prompt_row(i)], prompt_width)
 
         # --- typing, sped up when the next cue is close ---
         gaps = []
@@ -539,7 +560,7 @@ def plan_shell(
             ghost = ghost_for(typed, history)
             if ghost:
                 runs += ((ghost, colors.ghost, False, False),)
-            emit(done + [prompt_row(i, runs)], len(prompt) + len(typed))
+            emit(done + [prompt_row(i, runs)], prompt_width + len(typed))
             story.sounds.append((t, "space" if ch == " " else "key"))
 
         # --- Enter, then the output as it really arrived ---
@@ -566,10 +587,10 @@ def plan_shell(
         done += finished_rows(i, buf)
         history.append(step.command)
         story.step_end.append(t)
-        emit(done + [prompt_row(i + 1)], len(prompt))
+        emit(done + [prompt_row(i + 1)], prompt_width)
 
     if not steps or preroll >= len(steps):
-        emit(done + [prompt_row(len(steps))], len(prompt))
+        emit(done + [prompt_row(len(steps))], prompt_width)
     last_step_end = story.step_end[-1] if story.step_end else 0.0
 
     # --- highlights, question, end ---

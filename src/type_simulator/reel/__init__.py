@@ -42,6 +42,7 @@ from type_simulator.reel.runner import (
 )
 from type_simulator.reel.shell import (
     StepRun,
+    fish_prompt,
     parse_shell_highlight,
     plan_shell,
     run_session_cached,
@@ -545,8 +546,14 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
     if any(h.step >= len(commands) for h in highlights):
         raise ValueError("Highlight step exceeds the number of commands")
     mono = cfg.font or find_font("monospace")
-    font_px, cols, rows = shell_geometry(cfg.size, mono, cfg.font_size)
+    font_px, cols, rows = shell_geometry(
+        cfg.size,
+        mono,
+        cfg.font_size,
+        captioned=bool(cfg.title or cfg.subtitle or cfg.ask),
+    )
     logger.info("Terminal is %d columns x %d rows", cols, rows)
+    source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
     if not cfg.run or cfg.fake_output is not None:
         # A prepared transcript belongs to the last command. Bypass the run cache
         # entirely, even when the supplied output file is empty.
@@ -554,7 +561,6 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
         if cfg.fake_output:
             steps[-1].chunks.append((0.0, cfg.fake_output))
     else:
-        source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
         steps = run_session_cached(
             commands, source, cols, rows, cfg.run_timeout, cfg.session_cache
         )
@@ -563,12 +569,13 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
             logger.warning(
                 "Command %d exited with %s; its output is shown", number, step.exit_code
             )
-    user = theme.prompt.split("@")[0]
+    directory = source.resolve().name if source else ""
+    cwd = f"~/{directory}" if directory else "~"
     story = plan_shell(
         steps,
         shell_colors(theme),
         theme.ansi,
-        f"{user} > ",
+        fish_prompt(theme, cwd),
         highlights,
         cfg.ask,
         seed,
@@ -585,7 +592,7 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
         highlights,
         len(steps),
         title=cfg.title,
-        window_title=cfg.subtitle or f"{theme.prompt}: ~",
+        window_title=cfg.subtitle,
         ask=cfg.ask,
         footer=cfg.footer,
         hold=cfg.highlight_hold,
@@ -595,7 +602,16 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
     )
     logger.info("Reel: %.1fs at %dfps", story.duration, cfg.fps)
     preview_at = max(0.0, story.duration - 1.0)
-    frames = _write(cfg, tmp, cfg.size, story, seed, ffmpeg, renderer.frame, preview_at)
+    frames = _write(
+        cfg,
+        tmp,
+        cfg.size,
+        story,
+        seed,
+        ffmpeg,
+        lambda t: renderer.frame(t, preview=cfg.preview),
+        preview_at,
+    )
     return ReelResult(Path(cfg.output).expanduser(), story.duration, frames)
 
 
