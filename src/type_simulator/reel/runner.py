@@ -52,18 +52,25 @@ COMPILERS = {
 }
 
 
+def validate_filename(filename: Optional[str]) -> None:
+    """Keep scripts and web pages created for a reel in their temporary folder."""
+    if filename and (Path(filename).name != filename or filename == ".."):
+        raise ValueError("--filename must be a file name without a directory")
+
+
 def default_run_command(filename: str, text: str) -> str:
     """
     Pick the command a user would type to run `filename`, e.g. 'python3 hack.py'.
     """
     ext = Path(filename).suffix.lower()
+    name = shlex.quote("./" + filename if filename.startswith("-") else filename)
     if ext in COMPILERS:
-        return COMPILERS[ext].format(file=filename, stem=Path(filename).stem)
+        return COMPILERS[ext].format(file=name, stem=shlex.quote(Path(filename).stem))
     if ext in INTERPRETERS:
-        return f"{INTERPRETERS[ext]} {filename}"
+        return f"{INTERPRETERS[ext]} {name}"
     if _shebang(text):
-        return f"./{filename}"
-    return f"bash {filename}"
+        return f"./{shlex.quote(filename)}"
+    return f"bash {name}"
 
 
 def _shebang(text: str) -> Optional[str]:

@@ -287,7 +287,7 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--run-cmd` | Command typed to run the script, `{file}` = file name (default from extension/shebang, e.g. `python3 {file}`) |
 | `--no-run` / `--fake-output FILE` | Skip execution, browser capture and LaTeX compilation. Show only the input or supply output from a file. |
 | `--run-timeout` | Stop the script after N seconds (default 20) |
-| `--filename` | File name shown on screen |
+| `--filename` | File name shown on screen. Use a name without a directory when running the script. |
 | `--size`, `--fps`, `--font`, `--font-size` | Video format and typography (e.g. `--size 1080x1080` for square) |
 | `--seed` | Reproducible typing rhythm and music |
 | `--preview` | Write one PNG frame instead of the video |

@@ -355,7 +355,8 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             "--prompt", help="Shell prompt user@host (default depends on theme)."
         )
         reel.add_argument(
-            "--filename", help="File name shown on screen (default: input file name)."
+            "--filename",
+            help="File name shown on screen, without a directory (default: input file name).",
         )
         reel.add_argument(
             "--duration",

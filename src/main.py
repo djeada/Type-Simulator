@@ -324,6 +324,9 @@ def main() -> None:
             music=args.music if args.mode == "reel" else None,
             preview=args.preview,
             language=args.language,
+            filename=(
+                args.filename if run_reel_tools and args.style != "terminal" else None
+            ),
             browser=run_reel_tools and _reel_uses_browser(args),
             latex_engine=(
                 args.latex_engine

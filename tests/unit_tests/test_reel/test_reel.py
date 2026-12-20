@@ -75,6 +75,49 @@ def test_default_run_command():
     assert default_run_command("a.py", "") == "python3 a.py"
     assert default_run_command("tool", "#!/usr/bin/env python3\n") == "./tool"
     assert default_run_command("tool", "echo hi") == "bash tool"
+    assert default_run_command("two words.cpp", "") == (
+        "g++ 'two words.cpp' -o 'two words' && ./'two words'"
+    )
+
+
+def test_default_reel_command_runs_a_literal_filename(tmp_path):
+    from type_simulator.reel import _collect_output
+
+    script = "print(42)\n"
+    cfg = ReelConfig(output=tmp_path / "frame.png", script=script)
+    _, chunks, _, code = _collect_output(cfg, script, "file {1}.py", 60, 30)
+    assert code == 0
+    assert "".join(chunk for _, chunk in chunks).strip() == "42"
+
+
+@pytest.mark.parametrize("filename", ["../example.py", "docs/index.html", ".."])
+def test_filename_must_be_a_single_name_when_running(tmp_path, monkeypatch, filename):
+    import tempfile
+
+    from type_simulator.validation import validate_inputs
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    output = tmp_path / "frame.png"
+    cfg = ReelConfig(output=output, script="echo hi", filename=filename, preview=True)
+    with pytest.raises(ValueError, match="--filename"):
+        render_reel(cfg)
+    assert not validate_inputs(
+        "reel", output, None, cfg.script, preview=True, filename=filename
+    )[0]
+
+
+def test_reel_filename_cannot_overwrite_an_existing_path(tmp_path):
+    target = tmp_path / "existing.py"
+    target.write_text("# keep me")
+    cfg = ReelConfig(
+        output=tmp_path / "frame.png",
+        script="print(42)",
+        filename=str(target),
+        preview=True,
+    )
+    with pytest.raises(ValueError, match="--filename"):
+        render_reel(cfg)
+    assert target.read_text() == "# keep me"
 
 
 def test_exec_command_uses_shebang_when_not_executable(tmp_path):

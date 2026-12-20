@@ -11,6 +11,7 @@ emulator or screen recorder is needed.
 import dataclasses
 import logging
 import random
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -37,6 +38,7 @@ from type_simulator.reel.runner import (
     default_run_command,
     exec_command,
     run_script,
+    validate_filename,
 )
 from type_simulator.reel.shell import (
     StepRun,
@@ -142,23 +144,22 @@ def _default_filename(script: str) -> str:
 
 def _default_command(cfg: ReelConfig, filename: str, script: str) -> str:
     if Path(filename).suffix.lower() in LATEX_EXTENSIONS:
-        return f"{cfg.latex_engine} -interaction=nonstopmode {{file}}"
+        return f"{cfg.latex_engine} -interaction=nonstopmode {shlex.quote(filename)}"
     return default_run_command(filename, script)
 
 
 def _collect_output(cfg: ReelConfig, script: str, filename: str, cols: int, rows: int):
     """Return (command shown, output chunks, timed_out, exit_code)."""
-    if cfg.fake_output is not None:
-        command = (cfg.run_command or _default_command(cfg, filename, script)).format(
-            file=filename
-        )
-        return command, [(0.0, cfg.fake_output)], False, None
-    if not cfg.run:
+    if not cfg.run and cfg.fake_output is None:
         return None, [], False, None
 
-    command = (cfg.run_command or _default_command(cfg, filename, script)).format(
-        file=filename
+    command = (
+        cfg.run_command.format(file=filename)
+        if cfg.run_command
+        else _default_command(cfg, filename, script)
     )
+    if cfg.fake_output is not None:
+        return command, [(0.0, cfg.fake_output)], False, None
     path = cfg.script_path
     extra_env = None
     latex = Path(filename).suffix.lower() in LATEX_EXTENSIONS
@@ -328,6 +329,8 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
     source_name = filename or ""
     filename = filename or _default_filename(script)
     run_tools = cfg.run and cfg.fake_output is None
+    if run_tools and cfg.style != "terminal":
+        validate_filename(cfg.filename)
     use_browser = run_tools and (
         cfg.browser
         if cfg.browser is not None

@@ -17,6 +17,7 @@ def validate_inputs(
     latex_engine=None,
     preview=False,
     language="auto",
+    filename=None,
 ):
     """
     Validate CLI inputs and text for Type-Simulator.
@@ -45,9 +46,11 @@ def validate_inputs(
             errors.append(f"Not a file: {file_path}")
 
     if mode == Mode.REEL:
+        from type_simulator.reel.runner import validate_filename
         from type_simulator.reel.syntax import validate_language
 
         try:
+            validate_filename(filename)
             validate_language(language)
         except ValueError as exc:
             errors.append(str(exc))
