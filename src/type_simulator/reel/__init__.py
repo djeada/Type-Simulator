@@ -39,6 +39,7 @@ from type_simulator.reel.runner import (
     run_script,
 )
 from type_simulator.reel.shell import (
+    StepRun,
     parse_shell_highlight,
     plan_shell,
     run_session_cached,
@@ -46,13 +47,14 @@ from type_simulator.reel.shell import (
     shell_colors,
 )
 from type_simulator.reel.story import code_view, parse_highlight, plan
+from type_simulator.reel.syntax import colorize, validate_language
 from type_simulator.reel.terminal import TerminalBuffer
 from type_simulator.reel.themes import DEFAULT_THEME, THEMES, get_theme
 from type_simulator.reel.timeline import (
+    EDITOR,
     Pacing,
     Timeline,
     TimelineBuilder,
-    colorize,
     fit_scale,
 )
 
@@ -69,7 +71,7 @@ class ReelConfig:
     script: str
     script_path: Optional[Path] = None  # where the script lives, if it is a file
     filename: Optional[str] = None  # name shown on screen (defaults to file name)
-    theme: str = DEFAULT_THEME
+    theme: Optional[str] = None  # defaults to the style's palette
     prompt: Optional[str] = None  # e.g. "neo@matrix"; defaults to the theme's
     title: Optional[str] = None
     subtitle: Optional[str] = None
@@ -118,6 +120,7 @@ class ReelConfig:
     # Terminal style: file that keeps the commands' output for repeatable rebuilds
     session_cache: Optional[Path] = None
     workdir: Optional[Path] = None  # folder whose files the session's commands can use
+    language: str = "auto"  # syntax only, independent of the command used to run it
 
 
 @dataclass
@@ -321,17 +324,26 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
     # Typed without a dangling empty last line; saved/run with a final newline
     script = cfg.script.replace("\r\n", "\n").expandtabs(4).rstrip()
     filename = cfg.filename or (cfg.script_path.name if cfg.script_path else None)
+    # A generated display name (usually hack.sh) tells us nothing about a snippet.
+    source_name = filename or ""
     filename = filename or _default_filename(script)
-    use_browser = cfg.browser
-    if use_browser is None:
-        use_browser = Path(filename).suffix.lower() in BROWSER_EXTENSIONS
+    run_tools = cfg.run and cfg.fake_output is None
+    use_browser = run_tools and (
+        cfg.browser
+        if cfg.browser is not None
+        else Path(filename).suffix.lower() in BROWSER_EXTENSIONS
+    )
     use_latex = (
-        cfg.live_preview
+        run_tools
+        and cfg.live_preview
         and not use_browser
         and Path(filename).suffix.lower() in LATEX_EXTENSIONS
     )
 
-    theme = get_theme(cfg.theme)
+    default_theme = {"modern": "aurora", "terminal": "fish"}.get(
+        cfg.style, DEFAULT_THEME
+    )
+    theme = get_theme(cfg.theme or default_theme)
     if cfg.prompt:
         theme = dataclasses.replace(theme, prompt=cfg.prompt)
 
@@ -342,13 +354,15 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
     if cfg.style == "terminal":
         if use_browser or use_latex:
             raise ValueError("--style terminal does not support browser or LaTeX reels")
+        validate_language(cfg.language)
         return _render_terminal(cfg, tmp, script, theme, seed, ffmpeg)
+    colors = colorize(script, source_name, theme, cfg.language)
     if cfg.style == "modern":
         if use_browser or use_latex:
             raise ValueError(
                 "--style modern does not support browser or LaTeX reels yet"
             )
-        return _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg)
+        return _render_modern(cfg, tmp, script, filename, theme, colors, seed, ffmpeg)
     if cfg.highlights or cfg.show_lines or cfg.choices or cfg.ask or cfg.cues:
         raise ValueError(
             "Highlights, line selection and questions need --style modern or terminal"
@@ -395,7 +409,7 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
         theme,
         layout,
         script,
-        colorize(script, filename, theme),
+        colors,
         filename,
         title=cfg.title,
         subtitle=cfg.subtitle,
@@ -438,11 +452,17 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
         renderer.draw_progress(img, t / timeline.duration)
         return img
 
-    # Preview: partway through typing (highlighted code), or the live page
+    # Show the live page or the finished code, even when typing a short snippet.
     if page is not None:
         preview_at = timeline.duration - cfg.browser_duration * 0.5
     else:
-        preview_at = timeline.duration * 0.45
+        preview_at = next(
+            t
+            for t, scene in reversed(timeline.keyframes)
+            if scene.mode == EDITOR
+            and scene.typed == len(script)
+            and not scene.status_cursor
+        )
     frames = _write(
         cfg,
         tmp,
@@ -458,7 +478,9 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
     )
 
 
-def _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg) -> ReelResult:
+def _render_modern(
+    cfg, tmp, script, filename, theme, colors, seed, ffmpeg
+) -> ReelResult:
     total = script.count("\n") + 1
     view = code_view(script, cfg.show_lines)
     highlights = [parse_highlight(spec, total) for spec in cfg.highlights]
@@ -482,12 +504,13 @@ def _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg) -> ReelResul
         cfg.size,
         story,
         view,
-        colorize(script, filename, theme),
+        colors,
         filename,
         highlights=highlights,
         command=command,
         output=output,
         title=cfg.title,
+        subtitle=cfg.subtitle,
         footer=cfg.footer,
         choices=cfg.choices,
         ask=cfg.ask,
@@ -496,12 +519,16 @@ def _render_modern(cfg, tmp, script, filename, theme, seed, ffmpeg) -> ReelResul
         mono_bold_path=None if cfg.font else find_font("monospace:bold"),
     )
     logger.info("Reel: %.1fs at %dfps", story.duration, cfg.fps)
-    frames = _write(cfg, tmp, cfg.size, story, seed, ffmpeg, renderer.frame, 0.0)
+    # With no result to show, the default first frame is an empty editor.
+    preview_at = 0.0
+    if command is None and cfg.hook == "result":
+        preview_at = story.typing[-1][0]
+    frames = _write(cfg, tmp, cfg.size, story, seed, ffmpeg, renderer.frame, preview_at)
     return ReelResult(Path(cfg.output).expanduser(), story.duration, frames, exit_code)
 
 
 def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
-    """A shell session: commands typed with live syntax colors and really run."""
+    """Render a shell session with live syntax colors and optional execution."""
     if cfg.show_lines or cfg.choices:
         raise ValueError("--show-lines and --choices are for --style modern")
     commands = session_commands(script)
@@ -512,13 +539,22 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
             f"--preroll must be between 0 and {len(commands)} (the number of commands)"
         )
     highlights = [parse_shell_highlight(spec) for spec in cfg.highlights]
+    if any(h.step >= len(commands) for h in highlights):
+        raise ValueError("Highlight step exceeds the number of commands")
     mono = cfg.font or find_font("monospace")
     font_px, cols, rows = shell_geometry(cfg.size, mono, cfg.font_size)
     logger.info("Terminal is %d columns x %d rows", cols, rows)
-    source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
-    steps = run_session_cached(
-        commands, source, cols, rows, cfg.run_timeout, cfg.session_cache
-    )
+    if not cfg.run or cfg.fake_output is not None:
+        # A prepared transcript belongs to the last command. Bypass the run cache
+        # entirely, even when the supplied output file is empty.
+        steps = [StepRun(command, frozenset()) for command in commands]
+        if cfg.fake_output:
+            steps[-1].chunks.append((0.0, cfg.fake_output))
+    else:
+        source = cfg.workdir or (cfg.script_path.parent if cfg.script_path else None)
+        steps = run_session_cached(
+            commands, source, cols, rows, cfg.run_timeout, cfg.session_cache
+        )
     for number, step in enumerate(steps, 1):
         if step.exit_code:
             logger.warning(
@@ -536,6 +572,8 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
         cfg.cues,
         cfg.preroll,
         speed=cfg.pacing.speed,
+        theme=theme,
+        language=cfg.language.lower(),
     )
     renderer = ShellRenderer(
         theme,

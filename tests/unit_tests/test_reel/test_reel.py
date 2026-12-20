@@ -489,3 +489,91 @@ def test_preview_view_glows_new_content_then_settles(tmp_path):
     inside = (50, 150 - (150 - int(80 * 0.72)))  # changed area, in view coords
     assert fresh.getpixel(inside)[0] > settled.getpixel(inside)[0]
     assert settled.getpixel(inside) == (0, 0, 0)
+
+
+def test_tab_stops_count_spaces_from_earlier_tabs():
+    term = TerminalBuffer(THEME.ansi, tab_width=8)
+    term.feed("a\tb\tc")
+    assert _text(term) == ["a       b       c"]
+
+
+def test_preview_validation_checks_language_without_requiring_ffmpeg(monkeypatch):
+    from type_simulator.validation import validate_inputs
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    args = ("reel", "preview.png", None, "return 42")
+    assert validate_inputs(*args, preview=True, language="general")[0]
+    assert not validate_inputs(*args, preview=True, language="invalid-language")[0]
+    assert not validate_inputs(*args, preview=False)[0]
+
+
+@pytest.mark.parametrize("style", ["classic", "modern", "terminal"])
+def test_invalid_language_never_runs_the_input(tmp_path, monkeypatch, style):
+    from type_simulator import reel
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The language must be checked before running commands")
+
+    monkeypatch.setattr(reel, "run_session_cached", unexpected)
+    monkeypatch.setattr(reel, "run_script", unexpected)
+    with pytest.raises(ValueError, match="--language"):
+        render_reel(
+            ReelConfig(
+                output=tmp_path / "frame.png",
+                script="echo hi",
+                style=style,
+                language="invalid-language",
+                preview=True,
+            )
+        )
+
+
+@pytest.mark.parametrize("style", ["classic", "modern"])
+def test_cli_preview_colors_inline_code(tmp_path, style):
+    from PIL import Image, ImageChops
+
+    from src.main import run_reel
+    from src.parser import TypeSimulatorParser
+    from utils.text_input import get_text_content
+
+    script = "# A line of inline code\n" * 12 + "def foo():\n    return len([1, 2])"
+
+    def preview(language):
+        output = tmp_path / f"{language}.png"
+        args = TypeSimulatorParser().parse_args([
+            "--mode", "reel", "--style", style, "--language", language,
+            "--output", str(output), "--size", "360x640", "--seed", "1",
+            "--preview", "--no-run", "--input", script,
+        ])  # fmt: skip
+        run_reel(args, get_text_content(args.input, use_stdin=False))
+        with Image.open(output) as img:
+            return img.copy()
+
+    plain = preview("none")
+    general = preview("general")
+    assert ImageChops.difference(plain, general).getbbox()
+    assert ImageChops.difference(general, preview("python")).getbbox()
+    assert ImageChops.difference(general, preview("auto")).getbbox() is None
+
+
+@pytest.mark.parametrize("filename", ["test.html", "test.tex"])
+@pytest.mark.parametrize("options", [{"run": False}, {"fake_output": "done"}])
+def test_prepared_reels_skip_live_tools(tmp_path, monkeypatch, filename, options):
+    from type_simulator import reel
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("No browser, compiler or script should run")
+
+    monkeypatch.setattr(reel, "_capture", unexpected)
+    monkeypatch.setattr(reel, "build_preview", unexpected)
+    monkeypatch.setattr(reel, "run_script", unexpected)
+    render_reel(
+        ReelConfig(
+            output=tmp_path / "frame.png",
+            filename=filename,
+            script="Hello",
+            preview=True,
+            size=(270, 480),
+            **options,
+        )
+    )

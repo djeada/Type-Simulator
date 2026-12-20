@@ -7,9 +7,17 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from type_simulator.reel.render import _load_font, _mix, find_font
+from type_simulator.reel.render import (
+    _backdrop,
+    _draw_window,
+    _fit_font,
+    _load_font,
+    _mix,
+    _wrap_words,
+    find_font,
+)
 from type_simulator.reel.render_modern import (
-    _EMPHASIS_RE,
+    _title_words,
     _clamp,
     _ease,
     _paste,
@@ -63,7 +71,7 @@ def visible_rows(
         cursor = (r, c)
     skip = max(0, len(wrapped) - rows)
     if cursor:
-        cursor = (cursor[0] - skip, cursor[1])
+        cursor = (cursor[0] - skip, cursor[1]) if cursor[0] >= skip else None
     return wrapped[skip:], cursor
 
 
@@ -118,14 +126,14 @@ def shell_geometry(
 ) -> Tuple[int, int, int]:
     """(font size in px, columns, rows) of the terminal area for a video of `size`."""
     width, height = size
-    margin = int(34 * width / 1080)
+    margin = int(66 * width / 1080)
     ratio = _load_font(mono_path, 100).getlength("M") / 100
     avail = width - 2 * margin
-    px = font_size or max(12, int(avail / (cols * ratio)))
+    px = font_size or max(4, int(min(avail / (cols * ratio), height * 0.06)))
     char_w = _load_font(mono_path, px).getlength("M")
     line_h = int(px * 1.36)
-    top, bottom = int(height * 0.105), int(height * 0.60)
-    return px, max(10, int(avail // char_w)), max(4, (bottom - top) // line_h)
+    top, bottom = int(height * 0.115), int(height * 0.59)
+    return px, max(1, int(avail // char_w)), max(1, (bottom - top) // line_h)
 
 
 class ShellRenderer:
@@ -153,9 +161,8 @@ class ShellRenderer:
         self.hold = hold
         self._placed: List[Tuple[float, float, float, float]] = []  # chips of a frame
         self.width, self.height = size
-        self.scale = self.width / 1080
-        s = self.scale
-        self.margin = int(34 * s)
+        self.scale = min(self.width / 1080, self.height / 1920)
+        self.margin = int(66 * self.width / 1080)
         self.times = [t for t, _ in story.keyframes]
 
         self.font_px, self.cols, self.rows = shell_geometry(
@@ -165,18 +172,20 @@ class ShellRenderer:
         self.bold = _load_font(mono_bold_path or mono_path, self.font_px)
         self.char_w = self.font.getlength("M")
         self.line_h = int(self.font_px * 1.36)
-        self.top = int(self.height * 0.105)
+        self.inset = min(2, (self.line_h - 1) // 2)
+        self.top = int(self.height * 0.115)
         ascent, descent = self.font.getmetrics()
         self.ascent = ascent
         self.text_dy = max(0, (self.line_h - (ascent + descent)) // 2)
 
-        self.sans = find_font("sans")
-        self.sans_bold = find_font("sans:bold")
+        self.mono_path = mono_path
+        self.sans_bold = find_font("Inter:bold") or find_font("sans:bold")
         self.bg = theme.window_bg
         a = theme.ansi
         self.tones = {"good": a[10], "bad": a[9], "note": a[11]}
         self.cursor_color = _mix(theme.fg, (255, 255, 255), 0.55)
-        self._background = Image.new("RGB", size, self.bg)
+        self._background = _backdrop(size, theme)
+        self._ask_sprite = self._ask_chip()
         self._draw_static(self._background)
         self._layouts: Dict[int, Tuple[List[WrappedRow], Optional[Tuple[int, int]]]] = (
             {}
@@ -185,26 +194,28 @@ class ShellRenderer:
         self._cached: Optional[Image.Image] = None
         self._lights: Dict[tuple, Image.Image] = {}
         self._chips: Dict[tuple, Image.Image] = {}
-        self._ask_sprite = self._ask_chip()
 
     # ------------------------------------------------------------------ #
     def _draw_static(self, img: Image.Image) -> None:
-        draw = ImageDraw.Draw(img)
         s = self.scale
-        if self.window_title:
-            font = _load_font(self.sans, int(30 * s))
-            w = draw.textlength(self.window_title, font=font)
-            draw.text(
-                ((self.width - w) / 2, int(self.height * 0.045)),
-                self.window_title,
-                font=font,
-                fill=self.theme.titlebar_fg,
-            )
+        side = int(32 * self.width / 1080)
+        box = (
+            side,
+            int(self.height * 0.045),
+            self.width - side,
+            int(self.height * 0.61),
+        )
+        _draw_window(
+            img, box, int(88 * s), self.window_title, self.mono_path, self.theme
+        )
+        draw = ImageDraw.Draw(img)
+        self.caption_bottom = int(self.height * 0.64)
         if self.title:
             self._draw_caption(draw)
         if self.footer:
-            # above the part of the screen that Shorts covers with its own buttons
-            font = _load_font(self.sans, int(36 * s))
+            font = _fit_font(
+                self.sans_bold, self.footer, self.width * 0.88, int(36 * s)
+            )
             draw.text(
                 (self.width // 2, int(self.height * 0.835)),
                 self.footer,
@@ -213,45 +224,36 @@ class ShellRenderer:
                 anchor="mm",
             )
 
-    def _caption_lines(self) -> Tuple[List[List[Tuple[str, bool]]], int]:
-        size = int(66 * self.scale)
-        font = _load_font(self.sans_bold, size)
-        words: List[Tuple[str, bool]] = []
-        for k, part in enumerate(_EMPHASIS_RE.split(self.title or "")):
-            words += [(w, k % 2 == 1) for w in part.split()]
-        limit = self.width - 2 * int(70 * self.scale)
-        lines: List[List[Tuple[str, bool]]] = [[]]
-        for word, emph in words:
-            trial = " ".join(w for w, _ in lines[-1] + [(word, emph)])
-            if lines[-1] and font.getlength(trial) > limit:
-                lines.append([])
-            lines[-1].append((word, emph))
-        return lines, size
-
-    def _caption_bottom(self) -> int:
-        top = int(self.height * 0.635)
-        if not self.title:
-            return top
-        lines, size = self._caption_lines()
-        return top + int(len(lines) * size * 1.25)
-
     def _draw_caption(self, draw) -> None:
-        lines, size = self._caption_lines()
-        font = _load_font(self.sans_bold, size)
-        accent = self.theme.ansi[11]
-        y = int(self.height * 0.635)
+        plain, parts = _title_words(self.title)
+        size = max(1, int(70 * self.scale))
+        limit = self.width - 2 * self.margin
+        room = int(self.height * 0.80) - self.caption_bottom
+        if self._ask_sprite:
+            room -= self._ask_sprite.height + int(32 * self.scale)
+        while True:
+            font = _load_font(self.sans_bold, size)
+            lines = _wrap_words(plain, font, limit)
+            line_h = int(size * 1.22)
+            if size <= 1 or (
+                line_h * len(lines) <= room
+                and all(font.getlength(line) <= limit for line in lines)
+            ):
+                break
+            size = int(size * 0.94)
         for line in lines:
-            total = font.getlength(" ".join(w for w, _ in line))
-            x = (self.width - total) / 2
-            for k, (word, emph) in enumerate(line):
+            x = (self.width - font.getlength(line)) / 2
+            for _ in line.split():
+                word, emph = next(parts)
                 draw.text(
-                    (x, y),
+                    (x, self.caption_bottom + line_h // 2),
                     word,
                     font=font,
-                    fill=accent if emph else self.theme.title_fg,
+                    anchor="lm",
+                    fill=self.theme.accent if emph else self.theme.title_fg,
                 )
                 x += font.getlength(word + " ")
-            y += int(size * 1.25)
+            self.caption_bottom += line_h
 
     # ------------------------------------------------------------------ #
     def _layout(self, idx: int):
@@ -288,7 +290,8 @@ class ShellRenderer:
             r, c = cursor
             x, y = self._cell(r, c)
             draw.rectangle(
-                [x, y + 2, x + self.char_w, y + self.line_h - 2], fill=self.cursor_color
+                [x, y + self.inset, x + self.char_w, y + self.line_h - self.inset],
+                fill=self.cursor_color,
             )
             under = row_text(visible[r])[c : c + 1] if r < len(visible) else ""
             if under.strip():
@@ -321,11 +324,11 @@ class ShellRenderer:
     def _chip(self, text: str, color: RGB, size: int = 40) -> Image.Image:
         key = (text, color, size)
         if key not in self._chips:
-            size = int(size * self.scale)
-            font = _load_font(self.sans_bold, size)
-            probe = ImageDraw.Draw(Image.new("RGB", (4, 4)))
-            w = int(probe.textlength(text, font=font)) + int(size * 1.1)
-            h = int(size * 1.7)
+            font = _fit_font(
+                self.sans_bold, text, self.width * 0.72, int(size * self.scale)
+            )
+            w = int(font.getlength(text) + font.size * 1.1)
+            h = int(font.size * 1.7)
             img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             d = ImageDraw.Draw(img)
             d.rounded_rectangle(
@@ -357,7 +360,12 @@ class ShellRenderer:
         for row, c0, c1 in pieces:
             x0, y0 = self._cell(row, c0)
             x1 = x0 + (c1 - c0) * self.char_w
-            box = (int(x0) - pad, int(y0) + 2, int(x1) + pad, int(y0 + self.line_h) - 2)
+            box = (
+                int(x0) - pad,
+                int(y0) + self.inset,
+                int(x1) + pad,
+                int(y0 + self.line_h) - self.inset,
+            )
             boxes.append((row, box))
             light = self._light(box[2] - box[0], box[3] - box[1], color)
             if amount < 1:
@@ -373,7 +381,7 @@ class ShellRenderer:
                 box,
                 radius=int(14 * self.scale),
                 outline=_mix(self.bg, color, amount),
-                width=max(3, int(5 * self.scale)),
+                width=max(1, int(4 * self.scale)),
             )
         if hl.label:
             row, box = boxes[0]
@@ -403,18 +411,20 @@ class ShellRenderer:
             )
 
         def free(r: int) -> bool:  # not on top of the text either
-            if not 0 <= r < len(visible):
-                return False
+            if r >= len(visible):
+                return True
             text_end = self.margin + len(row_text(visible[r]).rstrip()) * self.char_w
             if r in taken:
                 text_end = max(text_end, box[2])
             return text_end + 18 * self.scale < x0
 
         # the closest row first, preferring the ones below
-        near = sorted(range(len(visible)), key=lambda r: (abs(r - row), r < row))
+        near = sorted(range(self.rows), key=lambda r: (abs(r - row), r < row))
         target = next((r for r in near if free(r) and clear(r)), None)
         if target is None:  # crowded: at least don't cover another chip
-            target = next((r for r in near if clear(r)), row)
+            target = next((r for r in near if r not in taken and clear(r)), None)
+        if target is None:
+            return  # Keep the outline instead of covering the match or another label.
         self._placed.append(rect(target))
         _paste(
             img,
@@ -428,16 +438,12 @@ class ShellRenderer:
     def _ask_chip(self) -> Optional[Image.Image]:
         if not self.ask:
             return None
-        size = int(54 * self.scale)
-        limit = self.width - 2 * int(60 * self.scale)
-        while size > 24:
-            font = _load_font(self.sans_bold, size)
-            probe = ImageDraw.Draw(Image.new("RGB", (4, 4)))
-            w = int(probe.textlength(self.ask, font=font)) + int(size * 1.4)
-            if w <= limit:
-                break
-            size -= 2
-        h = int(size * 1.9)
+        # Fit to the rendered dimensions, including thumbnail-sized previews.
+        pad = int(36 * self.scale)
+        limit = self.width - 2 * (self.margin + pad)
+        font = _fit_font(self.sans_bold, self.ask, limit, int(54 * self.scale))
+        w = int(font.getlength(self.ask)) + 2 * pad
+        h = int(font.size * 1.9)
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle(
@@ -467,7 +473,7 @@ class ShellRenderer:
         ):
             age = t - self.story.ask_at
             sprite = self._ask_sprite
-            cy = self._caption_bottom() + int(40 * self.scale) + sprite.height / 2
+            cy = self.caption_bottom + int(32 * self.scale) + sprite.height / 2
             _paste(
                 img,
                 sprite,

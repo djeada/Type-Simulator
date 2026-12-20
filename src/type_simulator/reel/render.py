@@ -70,6 +70,57 @@ def _mix(a: RGB, b: RGB, amount: float) -> RGB:
     return tuple(int(x + (y - x) * amount) for x, y in zip(a, b))  # type: ignore
 
 
+def _fit_font(path, text: str, width: float, largest: int):
+    """Keep single-line labels within their allotted width, even on small previews."""
+    font = _load_font(path, max(1, largest))
+    if font.getlength(text) > width:
+        size = int(font.size * width / font.getlength(text))
+        font = _load_font(path, max(1, size))
+    return font
+
+
+def _backdrop(size: Tuple[int, int], theme: Theme) -> Image.Image:
+    """A vertical gradient with soft pools of light behind the window."""
+    column = Image.new("RGB", (1, 256))
+    column.putdata([_mix(theme.bg_top, theme.bg_bottom, y / 255) for y in range(256)])
+    bg = column.resize((144, 256))
+    for color, x, y in ((theme.ansi[5], 5, 42), (theme.path, 142, 152)):
+        mask = Image.new("L", bg.size)
+        ImageDraw.Draw(mask).ellipse((x - 46, y - 46, x + 46, y + 46), fill=48)
+        bg.paste(color, (0, 0, *bg.size), mask.filter(ImageFilter.GaussianBlur(34)))
+    return bg.resize(size, Image.Resampling.BICUBIC)
+
+
+def _draw_window(img, box, bar_h, title, font_path, theme: Theme) -> None:
+    """Shared window chrome for the modern editor and terminal."""
+    x0, y0, x1, y1 = box
+    radius = int(bar_h * 0.35)
+    shadow = Image.new("L", img.size)
+    ImageDraw.Draw(shadow).rounded_rectangle(box, radius=radius, fill=140)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius))
+    img.paste((0, 0, 0), (0, radius // 2), shadow)
+    draw = ImageDraw.Draw(img)
+    edge = _mix(theme.window_bg, theme.titlebar_fg, 0.24)
+    draw.rounded_rectangle(box, radius, fill=theme.window_bg)
+    draw.rounded_rectangle(
+        (x0, y0, x1, y0 + bar_h),
+        radius,
+        fill=theme.titlebar_bg,
+        corners=(True, True, False, False),
+    )
+    draw.line((x0, y0 + bar_h, x1, y0 + bar_h), fill=edge)
+    draw.rounded_rectangle(box, radius, outline=edge, width=max(1, bar_h // 40))
+    cy, r = y0 + bar_h // 2, max(1, bar_h // 9)
+    for i, color in enumerate(_TRAFFIC_LIGHTS):
+        cx = x0 + bar_h // 2 + i * int(bar_h * 0.38)
+        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=color)
+    if title:
+        font = _fit_font(font_path, title, x1 - x0 - 3.2 * bar_h, int(bar_h * 0.38))
+        draw.text(
+            ((x0 + x1) // 2, cy), title, font=font, fill=theme.titlebar_fg, anchor="mm"
+        )
+
+
 @dataclass
 class Layout:
     width: int

@@ -270,7 +270,7 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel = self.add_argument_group(
             "reel mode",
             "Render a vertical video (Reels/Shorts/TikTok) of the --input script "
-            "being typed into vim, saved and executed. Requires ffmpeg.",
+            "being typed and executed. Videos require ffmpeg, PNG previews do not.",
         )
         reel.add_argument("--title", help="Headline above the terminal.")
         reel.add_argument("--subtitle", help="Smaller line under the title.")
@@ -280,6 +280,14 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             choices=REEL_THEMES,
             help="Color theme (default: hacker; aurora with --style modern; fish with "
             "--style terminal).",
+        )
+        reel.add_argument(
+            "--language",
+            default="auto",
+            type=str.lower,
+            help="Syntax colors for source code or terminal output. Use auto "
+            "(default), general, none or a Pygments alias such as python, "
+            "javascript or cpp. Does not change how the script runs.",
         )
         reel.add_argument(
             "--style",
@@ -336,7 +344,7 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel.add_argument(
             "--choices", help="modern: comma-separated guesses for '--hook code'."
         )
-        reel.add_argument("--ask", help="modern: closing question for the comments.")
+        reel.add_argument("--ask", help="Modern or terminal closing question.")
         reel.add_argument(
             "--cues",
             help="When each step starts, to follow a narration. modern: "

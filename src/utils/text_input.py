@@ -107,6 +107,14 @@ def _read_file(path: Union[str, Path], max_size: int = MAX_FILE_SIZE) -> str:
         raise FileReadError(f"Error reading file '{path}': {e}") from e
 
 
+def input_file(text_arg: Optional[str]) -> Optional[Path]:
+    """Resolve file inputs while accepting literals longer than a valid file name."""
+    if not text_arg:
+        return None
+    path = os.path.expanduser(text_arg)
+    return Path(path) if os.path.isfile(path) else None
+
+
 def get_text_content(text_arg: Optional[str] = None, use_stdin: bool = True) -> str:
     """
     Get text content from various sources in priority order:
@@ -155,11 +163,9 @@ def get_text_content(text_arg: Optional[str] = None, use_stdin: bool = True) -> 
 
     # No stdin or stdin failed, try text argument
     if text_arg:
-        # Convert to Path and expand user dir
-        path = Path(os.path.expanduser(text_arg))
-
         # Try as file path first
-        if path.is_file():
+        path = input_file(text_arg)
+        if path is not None:
             logger.debug(f"Attempting to read from file: {path}")
             try:
                 return _read_file(path)

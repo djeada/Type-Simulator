@@ -1,6 +1,7 @@
 import pytest
 from PIL import Image, ImageChops
 
+from type_simulator import reel
 from type_simulator.reel import ReelConfig, render_reel
 from type_simulator.reel.render_shell import (
     ShellRenderer,
@@ -399,6 +400,46 @@ def test_terminal_reel_renders_a_preview(tmp_path):
     assert result.frames == 1
 
 
+@pytest.mark.parametrize(
+    "run, fake_output, expected",
+    [
+        (False, None, []),
+        (True, "", []),
+        (True, "\x1b[32mready\x1b[0m\ndone\n", ["ready", "done"]),
+        (False, "done", ["done"]),
+    ],
+)
+def test_terminal_dry_run_types_commands_without_execution(
+    tmp_path, monkeypatch, run, fake_output, expected
+):
+    lines = []
+
+    def unexpected_run(*args, **kwargs):
+        pytest.fail("A dry run must not execute commands or access the session cache")
+
+    def capture_story(*args, **kwargs):
+        story = plan_shell(*args, **kwargs)
+        lines.extend(text_of(story.keyframes[-1][1]))
+        return story
+
+    monkeypatch.setattr(reel, "run_session_cached", unexpected_run)
+    monkeypatch.setattr(reel, "plan_shell", capture_story)
+    render_reel(
+        ReelConfig(
+            output=tmp_path / "frame.png",
+            script="echo one\necho two",
+            style="terminal",
+            prompt="me",
+            run=run,
+            fake_output=fake_output,
+            session_cache=tmp_path / "session.json",
+            size=(270, 480),
+            preview=True,
+        )
+    )
+    assert lines == ["me > echo one", "me > echo two", *expected, "me > "]
+
+
 def test_terminal_reel_rejects_bad_input(tmp_path):
     base = dict(output=tmp_path / "f.png", style="terminal", preview=True)
     with pytest.raises(ValueError, match="no commands"):
@@ -409,3 +450,39 @@ def test_terminal_reel_rejects_bad_input(tmp_path):
         render_reel(ReelConfig(script="ls", show_lines="1", **base))
     with pytest.raises(ValueError, match="pattern"):
         render_reel(ReelConfig(script="ls", highlights=("(|good|x",), **base))
+
+
+def test_small_preview_fits_caption_and_question_above_footer():
+    question = "What would you change about this code?"
+    story = plan_of([step("echo hi", "hi\n")], ask=question)
+    renderer = ShellRenderer(
+        THEME,
+        (270, 480),
+        story,
+        [],
+        1,
+        title="Can you spot the *difference* between these two?",
+        ask=question,
+        footer="@example",
+    )
+    sprite = renderer._ask_sprite
+    assert sprite.width <= renderer.width - 2 * renderer.margin
+    assert renderer.caption_bottom + 8 + sprite.height <= 480 * 0.81
+    assert renderer.frame(story.duration - 1).size == (270, 480)
+
+
+def test_out_of_range_highlight_fails_before_running(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("The highlight should be checked first")
+
+    monkeypatch.setattr(reel, "run_session_cached", unexpected)
+    with pytest.raises(ValueError, match="number of commands"):
+        render_reel(
+            ReelConfig(
+                output=tmp_path / "frame.png",
+                script="echo hi",
+                style="terminal",
+                highlights=("2:hi|good|yes",),
+                preview=True,
+            )
+        )

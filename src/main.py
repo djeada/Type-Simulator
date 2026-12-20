@@ -157,6 +157,7 @@ def run_reel(args, text: str, pacing_values=None) -> None:
 
     from type_simulator.reel import ReelConfig, render_reel
     from type_simulator.reel.timeline import Pacing
+    from utils.text_input import input_file
 
     try:
         width, height = (int(v) for v in args.size.lower().split("x"))
@@ -173,9 +174,7 @@ def run_reel(args, text: str, pacing_values=None) -> None:
     if args.fake_output:
         fake_output = Path(args.fake_output).expanduser().read_text(encoding="utf-8")
 
-    script_path = None
-    if args.input and Path(args.input).expanduser().is_file():
-        script_path = Path(args.input).expanduser().resolve()
+    script_path = input_file(args.input)
 
     music = None if (args.music or "").lower() == "none" else args.music
     cues = None
@@ -189,10 +188,10 @@ def run_reel(args, text: str, pacing_values=None) -> None:
     config = ReelConfig(
         output=Path(args.output),
         script=text,
-        script_path=script_path,
+        script_path=script_path.resolve() if script_path else None,
         filename=args.filename,
-        theme=args.theme
-        or {"modern": "aurora", "terminal": "fish"}.get(args.style, "hacker"),
+        language=args.language,
+        theme=args.theme,
         style=args.style,
         show_lines=args.show_lines,
         highlights=tuple(args.highlight),
@@ -314,16 +313,21 @@ def main() -> None:
     if args.dry_run:
         from type_simulator.validation import validate_inputs
 
+        run_reel_tools = (
+            args.mode == "reel" and not args.no_run and not args.fake_output
+        )
         is_valid, errors, warnings = validate_inputs(
             args.mode,
             output_file,
             args.editor_script,
             text,
             music=args.music if args.mode == "reel" else None,
-            browser=args.mode == "reel" and _reel_uses_browser(args),
+            preview=args.preview,
+            language=args.language,
+            browser=run_reel_tools and _reel_uses_browser(args),
             latex_engine=(
                 args.latex_engine
-                if args.mode == "reel" and _reel_uses_live_preview(args)
+                if run_reel_tools and _reel_uses_live_preview(args)
                 else None
             ),
         )

@@ -97,7 +97,7 @@ class TerminalBuffer:
                 self._pending_cr = True
             elif ch == "\t":
                 col = sum(len(r[0]) for r in self.lines[-1]) + len(buf)
-                buf.append(" " * (self.tab_width - col % self.tab_width))
+                buf.extend(" " * (self.tab_width - col % self.tab_width))
             elif ch == "\b":
                 self._flush(buf)
                 self._backspace()

@@ -14,13 +14,16 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import tempfile
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from type_simulator.reel.runner import run_script
+from type_simulator.reel.syntax import colorize, is_source_file
 from type_simulator.reel.terminal import TerminalBuffer
 from type_simulator.reel.themes import RGB, Theme
 
@@ -375,6 +378,54 @@ class ShellStory:
     ask_at: Optional[float] = None
 
 
+def _listing_filename(command: str) -> Optional[str]:
+    """Recognize simple, single-file listings without evaluating any shell code."""
+    if any(c in command for c in "|&;<>$`*?"):
+        return None
+    try:
+        words = shlex.split(command, comments=True)
+    except ValueError:
+        return None
+    if len(words) < 2 or Path(words[0]).name not in ("cat", "head", "tail"):
+        return None
+    # Allow flags and counts such as `head -n 10`, but not a second file.
+    counts = ("-n", "-c", "--lines", "--bytes")
+    for previous, word in zip(words, words[1:-1]):
+        if word.startswith("-") or (previous in counts and word.lstrip("+").isdigit()):
+            continue
+        return None
+    return words[-1] if is_source_file(words[-1]) else None
+
+
+def _output_writer(
+    buf: TerminalBuffer, step: StepRun, theme: Optional[Theme], language: str
+) -> Callable[[str], None]:
+    """Lex a listing once, then reveal those colors at the original chunk times."""
+    if not theme or not step.chunks or language == "none":
+        return buf.feed
+    filename = _listing_filename(step.command) if language == "auto" else ""
+    if filename is None or (language == "auto" and step.exit_code):
+        return buf.feed
+
+    source = "".join(text for _, text in step.chunks).replace("\r\n", "\n")
+    # Leave ANSI colors, redraws and other terminal controls to the emulator.
+    if re.search(r"[\x00-\x08\x0b-\x1f]", source):
+        return buf.feed
+    colors = iter(colorize(source, filename, theme, language))
+
+    def write(data: str) -> None:
+        # Preserve tab stops, even for tabs inside a highlighted string.
+        chars = zip(data.replace("\r", ""), colors)
+        for color, group in groupby(chars, lambda p: None if p[0] == "\t" else p[1]):
+            text = "".join(ch for ch, _ in group)
+            if color is None:
+                buf.feed(text)
+            else:
+                buf.write(text, color)
+
+    return write
+
+
 def _output_rows(buf: TerminalBuffer, step: int, colors: ShellColors) -> List[Row]:
     """The output so far; trailing blank lines are the cursor's, not the program's."""
     lines = [list(line) for line in buf.lines]
@@ -411,13 +462,17 @@ def plan_shell(
     preroll: int = 0,
     speed: float = 0.055,
     max_wait: float = 4.0,
+    theme: Optional[Theme] = None,
+    language: str = "auto",
 ) -> ShellStory:
     """
     Timeline of the session. The first `preroll` commands are already on screen at the
     start (open on the result); the rest are typed and run. Cue names: cmd1.. (typing
     of that command starts), hl1.. (highlight appears), ask, end.
+    With a theme, auto-color source listings or use `language` for all plain output.
     """
     cues = dict(cues or {})
+    language = language.lower()
     rng = random.Random(seed)
     story = ShellStory()
     prompt_run: Run = (prompt, colors.prompt, False, False)
@@ -438,9 +493,10 @@ def plan_shell(
 
     for i, step in enumerate(steps):
         buf = TerminalBuffer(ansi, tab_width=8)  # tab stops of a real terminal
+        write_output = _output_writer(buf, step, theme, language)
         if i < preroll:
             for _, text in step.chunks:
-                buf.feed(text)
+                write_output(text)
             done += finished_rows(i, buf)
             history.append(step.command)
             story.step_start.append(0.0)
@@ -498,7 +554,7 @@ def plan_shell(
             pieces = text.split("\n")
             for k, piece in enumerate(pieces):
                 last = k == len(pieces) - 1
-                buf.feed(piece if last else piece + "\n")
+                write_output(piece if last else piece + "\n")
                 if piece or not last:
                     emit(
                         done + [prompt_row(i, cmd_runs)] + _output_rows(buf, i, colors),
