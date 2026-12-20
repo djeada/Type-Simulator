@@ -120,6 +120,8 @@ class ReelConfig:
     preroll: int = 0
     # Terminal style: seconds before a highlight fades out (0: it stays)
     highlight_hold: float = 0.0
+    # Terminal style: a cartoon character that hops to every highlight ("penguin")
+    mascot: Optional[str] = None
     # Terminal style: file that keeps the commands' output for repeatable rebuilds
     session_cache: Optional[Path] = None
     workdir: Optional[Path] = None  # folder whose files the session's commands can use
@@ -355,6 +357,8 @@ def _render(cfg: ReelConfig, tmp: Path) -> ReelResult:
         raise ValueError(
             f"Unknown style '{cfg.style}'. Available: classic, modern, terminal"
         )
+    if cfg.mascot and cfg.style != "terminal":
+        raise ValueError("--mascot needs --style terminal")
     if cfg.style == "terminal":
         if use_browser or use_latex:
             raise ValueError("--style terminal does not support browser or LaTeX reels")
@@ -596,6 +600,7 @@ def _render_terminal(cfg, tmp, script, theme, seed, ffmpeg) -> ReelResult:
         ask=cfg.ask,
         footer=cfg.footer,
         hold=cfg.highlight_hold,
+        mascot=cfg.mascot,
         mono_path=mono,
         mono_bold_path=None if cfg.font else find_font("monospace:bold"),
         font_size=font_px,

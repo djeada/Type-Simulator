@@ -201,6 +201,7 @@ def run_reel(args, text: str, pacing_values=None) -> None:
         cues=cues,
         preroll=args.preroll,
         highlight_hold=args.highlight_hold,
+        mascot=args.mascot,
         session_cache=(
             Path(args.session_cache).expanduser() if args.session_cache else None
         ),
