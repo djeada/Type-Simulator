@@ -476,7 +476,7 @@ class ShellRenderer:
         ask = self._ask_rect()
         if ask and self.story.ask_at is not None:
             events.append(
-                (self.story.ask_at, ask, "good", float("inf"), self.story.ask_at + 0.2)
+                (self.story.ask_at, ask, "ask", float("inf"), self.story.ask_at + 0.2)
             )
         events.sort(key=lambda e: e[0])
 
@@ -514,4 +514,4 @@ class ShellRenderer:
                 previous=(stops[-1].x, stops[-1].y),
             )
             stops.append(Stop(cue, x, y, box, until, tone))
-        return Mascot(height, stops)
+        return Mascot(height, stops, accent=self.theme.accent)

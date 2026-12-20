@@ -124,7 +124,8 @@ def test_it_hops_between_stops_and_stays_put_in_between():
     x_mid, _, pose = mascot.state((mascot.depart[1] + mascot.arrive[1]) / 2)
     assert 100.0 < x_mid < 300.0
     assert pose.mood == "note"  # no face while travelling
-    assert mascot.arrive[1] >= 3.0  # it does not get there late for the cue
+    assert 2.8 <= mascot.arrive[1] <= 3.0  # it lands just before its cue
+    assert pose.lift > 0  # off the ground, its shadow left behind on it
     assert mascot.depart[1] >= mascot.arrive[0] + 0.25
 
 
@@ -142,9 +143,10 @@ def test_it_dances_on_the_spot_and_points_with_the_nearer_flipper():
 def test_it_only_points_at_things_within_reach():
     far = (10.0, 10.0, 60.0, 30.0)
     mascot = Mascot(60, [Stop(0.0, 400.0, 900.0), Stop(1.0, 400.0, 900.0, far)])
-    near_pose = Mascot(60, [Stop(0.0, 400.0, 900.0)]).state(4.0)[2]
     pose = mascot.state(4.0)[2]
-    assert pose.right == near_pose.right and pose.left == near_pose.left
+    # neither flipper is raised toward it
+    assert math.sin(math.radians(pose.right)) < 0.3
+    assert math.sin(math.radians(pose.left)) < 0.3
     assert pose.look != (0.0, 0.0)  # still looks at it
 
 
@@ -153,8 +155,56 @@ def test_it_stops_pointing_when_the_highlight_is_gone():
     mascot = Mascot(
         80, [Stop(0.0, 400.0, 500.0), Stop(1.0, 200.0, 200.0, target, until=3.0)]
     )
-    assert mascot.state(2.5)[2].look != (0.0, 0.0)
-    assert mascot.state(3.5)[2].look == (0.0, 0.0)
+    assert mascot.state(2.5)[2].look[1] > 0.3  # up at the highlight
+    assert abs(mascot.state(3.5)[2].look[1]) < 1e-3  # back to its dance
+
+
+def test_it_is_in_the_air_when_the_video_opens_and_lands_on_the_beat():
+    mascot = Mascot(80, [Stop(0.0, 100.0, 500.0)])
+    assert mascot.state(0.0)[2].lift > 0.2
+    assert mascot.state(0.25)[2].lift == 0.0
+    assert mascot.state(0.32)[2].squash < 0.95  # the landing flattens it
+
+
+def test_each_mood_has_its_own_reaction():
+    def at(mood, t=1.6):
+        target = (300.0, 100.0, 380.0, 120.0)
+        return Mascot(
+            80, [Stop(0.0, 100.0, 500.0), Stop(1.0, 300.0, 250.0, target, mood=mood)]
+        ).state(t)[2]
+
+    assert at("good").mood == "happy" and at("good").mark > 0.5
+    assert at("bad").mood == "shock" and at("bad").beak > 0.3
+    assert at("ask").mood == "ask" and at("ask").mark > 0.5
+    assert at("note").mood == "note" and abs(at("note").tilt) > 3
+    assert at("bad", 1.0).mood == "note"  # not before the highlight is there
+
+
+def test_nothing_jumps_from_one_frame_to_the_next():
+    stops = [
+        Stop(0.0, 500.0, 1500.0),
+        Stop(1.2, 300.0, 500.0, (400.0, 380.0, 560.0, 430.0)),
+        Stop(3.2, 700.0, 900.0, (300.0, 950.0, 500.0, 1000.0), mood="good"),
+        Stop(6.0, 400.0, 1200.0, (100.0, 1050.0, 200.0, 1100.0), 8.0, "bad"),
+        Stop(18.0, 600.0, 1300.0, (50.0, 1400.0, 900.0, 1450.0), mood="ask"),
+    ]
+    mascot = Mascot(173, stops)
+    # the most each number may change in 1/240 s (a quarter of a frame at 60 fps)
+    limits = dict(lift=0.03, squash=0.05, lean=1.5, tilt=1.0, turn=7.0, sway=6.0)
+    limits.update(right=12.0, left=12.0, right_foot=0.15, left_foot=0.15)
+    limits.update(blink=0.2, wink=0.2, beak=0.12, brow=0.12, mark=0.2)
+    before = None
+    for i in range(int(22 * 240)):
+        x, y, pose = mascot.state(i / 240)
+        now = dict(x=x / 173, y=y / 173, lx=pose.look[0], ly=pose.look[1])
+        now.update({name: getattr(pose, name) for name in limits})
+        if before:
+            for name, value in now.items():
+                step = abs(value - before[name])
+                if name in ("turn", "right", "left"):
+                    step = min(step % 360, 360 - step % 360)
+                assert step <= limits.get(name, 0.1), (name, i / 240, step)
+        before = now
 
 
 def test_a_mascot_needs_a_first_stop():
