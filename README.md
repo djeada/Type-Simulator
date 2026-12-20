@@ -99,6 +99,7 @@ pip install -r requirements.txt
 - PyAutoGUI - Cross-platform GUI automation
 - python3-xlib - Python X11 library (Linux)
 - Pillow - Python Imaging Library
+- Pygments - language-specific syntax highlighting for reels
 - pyperclip - Clipboard access
 - PyGetWindow, PyMsgBox, PyRect, PyScreeze - GUI automation components
 - pytweening - Tweening/easing functions
@@ -248,9 +249,13 @@ python -m src.main --mode gui --editor-script "xterm -e vim" --input "Vim comman
 
 Renders a vertical video (1080×1920, H.264 + AAC) for Instagram Reels, YouTube Shorts or TikTok. A terminal window types `vim <file>`, your script is typed in with syntax highlighting, saved with `:wq`, then **actually executed**, and its output (ANSI colors, `\r` progress bars) scrolls by. Keyboard clicks and a generated synthwave track play underneath.
 
-Frames are drawn directly, so it runs headless: no X server, terminal emulator or screen recorder needed, only `ffmpeg`.
+Pillow draws the frames without a display or screen recorder. Videos need `ffmpeg`. PNG previews work without it. **A preview can still run the input.** Use `--no-run` to show code without executing it.
 
-<p align="center"><img src="demo/reel/preview.png" width="270" alt="Reel preview"></p>
+<p align="center">
+  <img src="demo/reel/preview.png" width="240" alt="Classic reel in vim">
+  <img src="demo/reel/modern.png" width="240" alt="Modern reel showing a Python question with three choices">
+  <img src="demo/reel/terminal.png" width="240" alt="Terminal reel listing and running the same Python source">
+</p>
 
 ```bash
 # Python "hacker" reel that lasts ~30 seconds
@@ -268,7 +273,8 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | Option | Description |
 |--------|-------------|
 | `--title`, `--subtitle`, `--footer` | Text above and below the terminal |
-| `--theme` | `hacker` (classic default, green with scanlines), `dracula`, `monokai`, `nord`, `aurora` (modern default) |
+| `--theme` | `hacker` (classic default, green with scanlines), `dracula`, `monokai`, `nord`, `aurora` (modern default), `fish` (terminal default) |
+| `--language` | Syntax highlighting with `auto` (default), `general`, `none` or a Pygments alias such as `python`, `javascript` or `cpp` |
 | `--style` | `classic` (default), `modern` or `terminal` (see below) |
 | `--show-lines`, `--hook`, `--choices` | Modern style only |
 | `--highlight`, `--ask`, `--cues` | Modern and terminal styles |
@@ -279,7 +285,7 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--music` | `builtin` (default, generated and royalty-free), a file path, or `none` |
 | `--music-volume`, `--key-volume`, `--no-key-sounds` | Audio mix |
 | `--run-cmd` | Command typed to run the script, `{file}` = file name (default from extension/shebang, e.g. `python3 {file}`) |
-| `--no-run` / `--fake-output FILE` | Don't execute: end after saving, or show prepared output instead |
+| `--no-run` / `--fake-output FILE` | Skip execution, browser capture and LaTeX compilation. Show only the input or supply output from a file. |
 | `--run-timeout` | Stop the script after N seconds (default 20) |
 | `--filename` | File name shown on screen |
 | `--size`, `--fps`, `--font`, `--font-size` | Video format and typography (e.g. `--size 1080x1080` for square) |
@@ -291,6 +297,20 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--browser-zoom` | Page zoom; above 1 the page renders larger, like on a phone |
 | `--no-live-preview` | For `.tex` files, don't show the live PDF preview |
 | `--latex-engine` | `pdflatex` (default), `xelatex` or `lualatex` for the preview and the final compile |
+
+#### Syntax highlighting
+
+Classic and modern reels select colors from the theme and a Pygments lexer from the filename. For unnamed or unrecognized input, the renderer checks for a Python, Node.js or shell shebang, then uses general rules for keywords, calls, operators, numbers, strings and comments. Selected lines keep the colors and line numbers of the original source.
+
+Use `--language general` for pseudocode, an explicit language for a snippet, or `--language none` for plain source. This option only controls colors. The filename, shebang and `--run-cmd` still determine what runs.
+
+```bash
+python -m src.main --mode reel --style modern --language javascript \
+    --input 'const double = n => n * 2;' --filename demo.js \
+    --no-run --preview --output snippet.png
+```
+
+Terminal reels color simple single-file listings such as `cat demo.py`, `head -n 8 app.js` and `tail main.cpp` automatically. An explicit language colors plain output from any command. Native ANSI colors and shell prompt and command styling are preserved, even with `--language none`.
 
 #### Modern style
 
@@ -304,9 +324,15 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 
 To follow a narration, `--cues` gives the second at which each step starts: `focus1`, `focus2`... (highlights in the order given), `result`, `ask` and `end`. Typing is fitted in before the step that needs it.
 
-A highlight is `LINES|good|bad|note|label`, optionally followed by `|code` to mark a piece of code inside those lines; line numbers are those of the file. In `--title`, `*starred words*` use the accent color. With `--hook code`, the first range of `--show-lines` is already on screen. The theme is `aurora` unless `--theme` says otherwise.
+Use `LINES|tone|label` for each highlight, where the tone is `good`, `bad` or `note`. Append `|code` to underline a token within those source lines. In `--title`, `*starred words*` use the accent color. With `--hook code`, the first range of `--show-lines` is already on screen. The theme is `aurora` unless `--theme` says otherwise.
 
 ```bash
+# Preview the example above using the included Python file
+python -m src.main --mode reel --style modern --input demo/reel/unique.py \
+    --title 'How many *unique* values?' --hook code --choices 1,2,3 \
+    --highlight '4|good|Sets skip duplicates|add' \
+    --preview --size 540x960 --seed 7 --output modern.png
+
 python -m src.main --mode reel --style modern --input vec.cpp --output vec.mp4 \
     --title "Why is the list *this slow?*" --ask "So when does a list win?" \
     --show-lines 25-27,30-32 \
@@ -319,7 +345,11 @@ Browser and LaTeX reels keep the classic style.
 
 #### Terminal style
 
-`--style terminal` records a shell session instead of a file being edited. `--input` lists commands, one per line (blank lines and `#` notes are skipped). The commands are really run, one after another like in one shell, in a scratch copy of the folder of the session file (or `--workdir`), so your folder stays clean. The result looks like a modern shell on a black screen (the `fish` theme is the default):
+`--style terminal` records a shell session instead of a file being edited. `--input` lists commands, one per line (blank lines and `#` notes are skipped). Each command runs in a separate process in the same temporary folder. The renderer copies top-level files under 20 MB from the session file’s directory or `--workdir`. Files created by one command are available to the next. Shell variables and directory changes do not persist.
+
+With `--no-run`, the commands are typed without execution. With `--fake-output FILE`, the prepared text appears after the final command. Both options bypass the session cache.
+
+The default `fish` theme uses a dark terminal window.
 
 - an orange prompt, and the command being typed is colored while you watch: commands in blue, options and arguments in cyan, existing files underlined, quotes, operators and unknown commands (red), plus a grey suggestion from the commands typed earlier in the session,
 - program output exactly as a terminal shows it: tools run on a pseudo-terminal, so compilers and `ls` print their colors, and tab stops are 8 columns wide,
@@ -331,6 +361,13 @@ Browser and LaTeX reels keep the classic style.
 - `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` follows a narration: when typing of command 2 starts, when each highlight and the question appear, and the end. Typing speeds up to fit before the next cue; output arrives at its real pace (waits are capped at 4 s).
 
 ```bash
+# Preview a syntax-colored listing and its result
+printf '%s\n' 'cat unique.py' 'python3 unique.py' | \
+    python -m src.main --mode reel --style terminal --workdir demo/reel \
+    --title 'Why does it print *2*?' --ask 'What if we used a list?' \
+    --highlight '2:^(2)$|good|unique values' \
+    --preview --size 540x960 --seed 7 --output terminal.png
+
 printf '%s\n' 'g++ -O2 loop.cpp -o fast' 'time ./fast' \
               'g++ -O0 loop.cpp -o slow' 'time ./slow' > session.sh
 python -m src.main --mode reel --style terminal --input session.sh --output loop.mp4 \
