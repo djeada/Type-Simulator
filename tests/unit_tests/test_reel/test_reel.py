@@ -226,7 +226,9 @@ def test_title_wrap_is_balanced():
     from type_simulator.reel.render import _wrap_words, find_font
 
     font = ImageFont.truetype(find_font("sans:bold"), 66)
-    lines = _wrap_words("A spinning 3D donut in pure C", font, 940)
+    # Leave only the last word out of a greedy first line, whatever font is installed.
+    width = int(font.getlength("A spinning 3D donut in pure")) + 1
+    lines = _wrap_words("A spinning 3D donut in pure C", font, width)
     assert len(lines) == 2
     assert len(lines[-1].split()) > 1
 

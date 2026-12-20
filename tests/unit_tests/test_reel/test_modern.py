@@ -1,3 +1,5 @@
+import shutil
+
 import pytest
 
 from type_simulator.reel import ReelConfig, render_reel
@@ -13,6 +15,9 @@ from type_simulator.reel.story import (
 )
 
 SCRIPT = "def a():\n    x = 1\n    y = 2\n\nz = x + y"
+requires_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None, reason="ffmpeg not installed"
+)
 
 
 def test_line_ranges_are_checked():
@@ -110,10 +115,11 @@ def test_ratio_badge_only_claims_what_the_unit_supports():
 
 
 @pytest.mark.parametrize("hook", ["result", "code"])
-def test_modern_reel_renders_every_part(tmp_path, hook):
+@pytest.mark.parametrize("preview", [True, pytest.param(False, marks=requires_ffmpeg)])
+def test_modern_reel_renders_every_part(tmp_path, hook, preview):
     from PIL import Image
 
-    out = tmp_path / "reel.mp4"
+    out = tmp_path / ("frame.png" if preview else "reel.mp4")
     config = ReelConfig(
         output=out,
         script="print('a: 30 ms')\nprint('b: 1 ms')",
@@ -129,17 +135,14 @@ def test_modern_reel_renders_every_part(tmp_path, hook):
         size=(270, 480),
         fps=5,
         music=None,
-        preview=True,
+        preview=preview,
     )
-    preview = tmp_path / "frame.png"
-    config.output = preview
-    render_reel(config)
-    assert Image.open(preview).size == (270, 480)
-
-    config.output, config.preview = out, False
     result = render_reel(config)
     assert result.exit_code == 0
-    assert result.frames > 5 * 10 and out.stat().st_size > 0
+    if preview:
+        assert result.frames == 1 and Image.open(out).size == (270, 480)
+    else:
+        assert result.frames > 5 * 10 and out.stat().st_size > 0
 
 
 @pytest.mark.parametrize(
@@ -195,6 +198,7 @@ def test_counts_compare_across_singular_and_plural():
     assert len(found) == 2 and ratio_badge(found) == "21× more"
 
 
+@requires_ffmpeg
 def test_question_without_a_run_still_renders(tmp_path):
     config = ReelConfig(
         output=tmp_path / "q.mp4",
