@@ -10,13 +10,15 @@ import random
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
+# Keep the original public import for callers of timeline.colorize.
+from type_simulator.reel.syntax import colorize as colorize
 from type_simulator.reel.terminal import (
     SCREEN_RESET_RE,
     Line,
     Run,
     TerminalBuffer,
 )
-from type_simulator.reel.themes import RGB, Theme
+from type_simulator.reel.themes import Theme
 
 SHELL = "shell"
 EDITOR = "editor"
@@ -327,44 +329,3 @@ def fit_scale(timeline: Timeline, target: float, current_scale: float) -> float:
         return current_scale
     wanted = max(1.0, target - fixed)
     return max(0.1, min(4.0, current_scale * wanted / timeline.typing_time))
-
-
-def colorize(script: str, filename: str, theme: Theme) -> List[Optional[RGB]]:
-    """Per-character syntax colors for the script (None = default fg)."""
-    colors: List[Optional[RGB]] = [None] * len(script)
-    try:
-        from pygments.lexers import get_lexer_for_filename, guess_lexer
-        from pygments.util import ClassNotFound
-    except ImportError:
-        return colors
-    try:
-        lexer = get_lexer_for_filename(filename, stripnl=False, ensurenl=False)
-    except ClassNotFound:
-        try:
-            lexer = guess_lexer(script, stripnl=False, ensurenl=False)
-        except ClassNotFound:
-            return colors
-
-    pos = 0
-    for ttype, value in lexer.get_tokens(script):
-        color = _token_color(ttype, theme)
-        end = min(pos + len(value), len(script))
-        if color is not None:
-            for k in range(pos, end):
-                colors[k] = color
-        pos = end
-    return colors
-
-
-def _token_color(ttype, theme: Theme) -> Optional[RGB]:
-    while ttype is not None:
-        name = str(ttype)[len("Token.") :] if str(ttype) != "Token" else ""
-        if name in theme.syntax:
-            return theme.syntax[name]
-        # Pygments nests strings and numbers under Literal
-        if name.startswith("Literal."):
-            short = name[len("Literal.") :]
-            if short in theme.syntax:
-                return theme.syntax[short]
-        ttype = ttype.parent
-    return None

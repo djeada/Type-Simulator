@@ -96,15 +96,6 @@ def prune_dist(dist_dir: Path, keep: list[Path]) -> None:
             else:
                 item.unlink()
 
-def clean_root_artifacts(project_root: Path) -> None:
-    for f in project_root.iterdir():
-        if f.is_file() and not f.name.startswith(f"{BIN_NAME}_"):
-            try:
-                f.unlink()
-                logging.info("Removed root artifact: %s", f)
-            except Exception:
-                pass
-
 def verify_dist(dist_dir: Path, expected: int) -> None:
     remaining = list(dist_dir.iterdir())
     if len(remaining) != expected:
@@ -120,7 +111,6 @@ def parse_args() -> argparse.Namespace:
 
 def main():
     args = parse_args()
-    project_root = args.src.parent.parent
     plat = detect_platform()
     logging.info("=== Building for %s ===", plat.capitalize())
 
@@ -130,7 +120,6 @@ def main():
     artifacts = collect_artifacts(args.dist, args.bin_name, plat)
 
     prune_dist(args.dist, artifacts)
-    clean_root_artifacts(project_root)
     verify_dist(args.dist, expected=len(artifacts))
 
     logging.info("%s build complete!", plat.capitalize())

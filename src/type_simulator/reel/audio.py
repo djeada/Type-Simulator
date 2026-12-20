@@ -102,6 +102,17 @@ def _click(rng: random.Random, body_hz: float, loud: float) -> List[float]:
     return buf
 
 
+def _blip(start_hz: float, end_hz: float, length_s: float, loud: float) -> List[float]:
+    """A soft sine tone gliding between two pitches, used to mark highlights."""
+    length = int(length_s * SAMPLE_RATE)
+    buf, phase = [0.0] * length, 0.0
+    for n in range(length):
+        x = n / length
+        phase += 2 * math.pi * (start_hz + (end_hz - start_hz) * x) / SAMPLE_RATE
+        buf[n] = loud * min(1.0, n / 200) * (1 - x) ** 2 * math.sin(phase)
+    return buf
+
+
 def render_clicks(
     sounds: Sequence[Tuple[float, str]], duration: float, seed: int = 0
 ) -> List[float]:
@@ -110,6 +121,8 @@ def render_clicks(
         "key": [_click(rng, rng.uniform(340, 460), 1.0) for _ in range(6)],
         "space": [_click(rng, rng.uniform(190, 230), 1.15) for _ in range(3)],
         "enter": [_click(rng, rng.uniform(150, 180), 1.35) for _ in range(2)],
+        "pop": [_blip(520, 880, 0.14, 0.35)],
+        "ding": [_blip(1175, 1175, 0.6, 0.3)],
     }
     out = [0.0] * (int(duration * SAMPLE_RATE) + SAMPLE_RATE)
     for t, kind in sounds:

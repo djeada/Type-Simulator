@@ -52,18 +52,25 @@ COMPILERS = {
 }
 
 
+def validate_filename(filename: Optional[str]) -> None:
+    """Keep scripts and web pages created for a reel in their temporary folder."""
+    if filename and (Path(filename).name != filename or filename == ".."):
+        raise ValueError("--filename must be a file name without a directory")
+
+
 def default_run_command(filename: str, text: str) -> str:
     """
     Pick the command a user would type to run `filename`, e.g. 'python3 hack.py'.
     """
     ext = Path(filename).suffix.lower()
+    name = shlex.quote("./" + filename if filename.startswith("-") else filename)
     if ext in COMPILERS:
-        return COMPILERS[ext].format(file=filename, stem=Path(filename).stem)
+        return COMPILERS[ext].format(file=name, stem=shlex.quote(Path(filename).stem))
     if ext in INTERPRETERS:
-        return f"{INTERPRETERS[ext]} {filename}"
+        return f"{INTERPRETERS[ext]} {name}"
     if _shebang(text):
-        return f"./{filename}"
-    return f"bash {filename}"
+        return f"./{shlex.quote(filename)}"
+    return f"bash {name}"
 
 
 def _shebang(text: str) -> Optional[str]:
@@ -89,10 +96,13 @@ def run_script(
     columns: int,
     rows: int,
     extra_env: Optional[dict] = None,
+    use_pty: bool = False,
 ) -> RunResult:
     """
     Execute `command` in `cwd`, capturing stdout+stderr chunks with timestamps.
-    The process is killed after `timeout` seconds.
+    The process is killed after `timeout` seconds. With `use_pty` the command runs
+    on a pseudo-terminal of columns x rows, as in a real terminal window: tools
+    print their colors and line-buffer their output (POSIX only).
     """
     env = dict(os.environ)
     env.update(
@@ -112,21 +122,39 @@ def run_script(
     # Through a shell when possible, so commands like 'gcc x.c && ./x' work
     bash = shutil.which("bash")
     argv = [bash, "-c", command] if bash else shlex.split(command)
+    master_fd = None
+    sink = subprocess.PIPE
+    if use_pty and os.name == "posix":
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        master_fd, slave_fd = pty.openpty()
+        fcntl.ioctl(
+            slave_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0)
+        )
+        sink = slave_fd
     proc = subprocess.Popen(
         argv,
         cwd=str(cwd),
         env=env,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stdout=sink,
+        stderr=subprocess.STDOUT if master_fd is None else sink,
         start_new_session=hasattr(os, "killpg"),
     )
+    if master_fd is not None:
+        os.close(sink)
 
     def reader() -> None:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        fd = proc.stdout.fileno()
+        fd = master_fd if master_fd is not None else proc.stdout.fileno()
         while True:
-            data = os.read(fd, 4096)
+            try:
+                data = os.read(fd, 4096)
+            except OSError:  # the pseudo-terminal reports EIO once the program ends
+                break
             if not data:
                 break
             text = decoder.decode(data)
@@ -149,7 +177,10 @@ def run_script(
         proc.wait()
         result.timed_out = True
     thread.join(timeout=2)
-    proc.stdout.close()
+    if master_fd is not None:
+        os.close(master_fd)
+    else:
+        proc.stdout.close()
     result.exit_code = proc.returncode
     result.duration = time.monotonic() - start
     logger.info(

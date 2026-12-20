@@ -27,7 +27,7 @@ TYPING_PROFILES = [
 
 # Kept in sync with type_simulator.reel.themes.THEMES (checked by a unit test);
 # importing it here would pull in Pillow before --version/--help.
-REEL_THEMES = ["hacker", "dracula", "monokai", "nord"]
+REEL_THEMES = ["hacker", "dracula", "monokai", "nord", "aurora", "fish"]
 
 
 class TypeSimulatorParser(argparse.ArgumentParser):
@@ -270,19 +270,93 @@ For more information, visit: https://github.com/djeada/Type-Simulator
         reel = self.add_argument_group(
             "reel mode",
             "Render a vertical video (Reels/Shorts/TikTok) of the --input script "
-            "being typed into vim, saved and executed. Requires ffmpeg.",
+            "being typed and executed. Videos require ffmpeg, PNG previews do not.",
         )
         reel.add_argument("--title", help="Headline above the terminal.")
         reel.add_argument("--subtitle", help="Smaller line under the title.")
         reel.add_argument("--footer", help="Text under the terminal, e.g. '@handle'.")
         reel.add_argument(
-            "--theme", choices=REEL_THEMES, default="hacker", help="Color theme."
+            "--theme",
+            choices=REEL_THEMES,
+            help="Color theme (default: hacker; aurora with --style modern; fish with "
+            "--style terminal).",
+        )
+        reel.add_argument(
+            "--language",
+            default="auto",
+            type=str.lower,
+            help="Syntax colors for source code or terminal output. Use auto "
+            "(default), general, none or a Pygments alias such as python, "
+            "javascript or cpp. Does not change how the script runs.",
+        )
+        reel.add_argument(
+            "--style",
+            choices=["classic", "modern", "terminal"],
+            default="classic",
+            help="'modern': built for short videos, with spotlighted lines, result "
+            "bars and a closing question. 'terminal': a shell session (one command "
+            "per line in --input) typed with live syntax colors and really run, "
+            "with highlights on top.",
+        )
+        reel.add_argument(
+            "--preroll",
+            type=int,
+            default=0,
+            help="terminal: number of commands already run and on screen when the "
+            "video opens (open on the result).",
+        )
+        reel.add_argument(
+            "--highlight-hold",
+            type=float,
+            default=0.0,
+            help="terminal: seconds a highlight stays before it fades out (default 0: "
+            "it stays while its text is on screen). A few seconds keeps the screen clean.",
+        )
+        reel.add_argument(
+            "--session-cache",
+            help="terminal: file where the output of the commands is kept the first "
+            "time and reused afterwards, so a rebuilt video shows the same timings "
+            "and numbers. Delete it to run the commands again.",
+        )
+        reel.add_argument(
+            "--workdir",
+            help="terminal: folder whose files the commands can use (default: the "
+            "folder of --input). The commands run in a scratch copy.",
+        )
+        reel.add_argument(
+            "--show-lines",
+            help="modern: lines to show, e.g. '3-7,9-13' (the whole file still runs).",
+        )
+        reel.add_argument(
+            "--highlight",
+            action="append",
+            default=[],
+            help="modern: 'LINES|good/bad/note|label[|code]'; terminal: "
+            "'STEP:REGEX|good/bad/note|label' (group 1 of the regex is boxed). "
+            "Repeatable.",
+        )
+        reel.add_argument(
+            "--hook",
+            choices=["result", "code"],
+            default="result",
+            help="modern: open on the result (default) or on the code.",
+        )
+        reel.add_argument(
+            "--choices", help="modern: comma-separated guesses for '--hook code'."
+        )
+        reel.add_argument("--ask", help="Modern or terminal closing question.")
+        reel.add_argument(
+            "--cues",
+            help="When each step starts, to follow a narration. modern: "
+            "'focus1=3.2,result=9,ask=13,end=17'; terminal: "
+            "'cmd2=1.5,hl1=6,ask=9,end=12'.",
         )
         reel.add_argument(
             "--prompt", help="Shell prompt user@host (default depends on theme)."
         )
         reel.add_argument(
-            "--filename", help="File name shown on screen (default: input file name)."
+            "--filename",
+            help="File name shown on screen, without a directory (default: input file name).",
         )
         reel.add_argument(
             "--duration",

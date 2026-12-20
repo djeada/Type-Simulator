@@ -8,7 +8,16 @@ from type_simulator.text_typer.parser import CommandParser
 
 
 def validate_inputs(
-    mode, file_path, editor_cmd, text, music=None, browser=False, latex_engine=None
+    mode,
+    file_path,
+    editor_cmd,
+    text,
+    music=None,
+    browser=False,
+    latex_engine=None,
+    preview=False,
+    language="auto",
+    filename=None,
 ):
     """
     Validate CLI inputs and text for Type-Simulator.
@@ -37,11 +46,19 @@ def validate_inputs(
             errors.append(f"Not a file: {file_path}")
 
     if mode == Mode.REEL:
+        from type_simulator.reel.runner import validate_filename
+        from type_simulator.reel.syntax import validate_language
+
+        try:
+            validate_filename(filename)
+            validate_language(language)
+        except ValueError as exc:
+            errors.append(str(exc))
         if not file_path:
             errors.append("Reel mode requires an output file")
-        if shutil.which("ffmpeg") is None:
+        if not preview and shutil.which("ffmpeg") is None:
             errors.append("ffmpeg not found; it is required for reel mode")
-        if music and music.lower() not in ("builtin", "none"):
+        if not preview and music and music.lower() not in ("builtin", "none"):
             if not Path(music).expanduser().is_file():
                 errors.append(f"Music file not found: {music}")
         if browser:

@@ -99,6 +99,7 @@ pip install -r requirements.txt
 - PyAutoGUI - Cross-platform GUI automation
 - python3-xlib - Python X11 library (Linux)
 - Pillow - Python Imaging Library
+- Pygments - language-specific syntax highlighting for reels
 - pyperclip - Clipboard access
 - PyGetWindow, PyMsgBox, PyRect, PyScreeze - GUI automation components
 - pytweening - Tweening/easing functions
@@ -248,9 +249,13 @@ python -m src.main --mode gui --editor-script "xterm -e vim" --input "Vim comman
 
 Renders a vertical video (1080×1920, H.264 + AAC) for Instagram Reels, YouTube Shorts or TikTok. A terminal window types `vim <file>`, your script is typed in with syntax highlighting, saved with `:wq`, then **actually executed**, and its output (ANSI colors, `\r` progress bars) scrolls by. Keyboard clicks and a generated synthwave track play underneath.
 
-Frames are drawn directly, so it runs headless: no X server, terminal emulator or screen recorder needed, only `ffmpeg`.
+Pillow draws the frames without a display or screen recorder. Videos need `ffmpeg`. PNG previews work without it. **A preview can still run the input.** Use `--no-run` to show code without executing it.
 
-<p align="center"><img src="demo/reel/preview.png" width="270" alt="Reel preview"></p>
+<p align="center">
+  <img src="demo/reel/preview.png" width="240" alt="Classic reel in vim">
+  <img src="demo/reel/modern.png" width="240" alt="Modern reel showing a Python question with three choices">
+  <img src="demo/reel/terminal.png" width="240" alt="Terminal reel listing and running the same Python source">
+</p>
 
 ```bash
 # Python "hacker" reel that lasts ~30 seconds
@@ -268,16 +273,21 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | Option | Description |
 |--------|-------------|
 | `--title`, `--subtitle`, `--footer` | Text above and below the terminal |
-| `--theme` | `hacker` (default, green with scanlines), `dracula`, `monokai`, `nord` |
+| `--theme` | `hacker` (classic default, green with scanlines), `dracula`, `monokai`, `nord`, `aurora` (modern default), `fish` (terminal default) |
+| `--language` | Syntax highlighting with `auto` (default), `general`, `none` or a Pygments alias such as `python`, `javascript` or `cpp` |
+| `--style` | `classic` (default), `modern` or `terminal` (see below) |
+| `--show-lines`, `--hook`, `--choices` | Modern style only |
+| `--highlight`, `--ask`, `--cues` | Modern and terminal styles |
+| `--preroll`, `--workdir`, `--highlight-hold`, `--session-cache` | Terminal style only |
 | `--prompt` | Shell prompt shown, e.g. `neo@matrix` |
 | `--duration` | Scale typing speed so the video lasts about N seconds |
 | `--profile`, `--speed`, `--variance` | Typing rhythm (defaults are tuned for reels) |
 | `--music` | `builtin` (default, generated and royalty-free), a file path, or `none` |
 | `--music-volume`, `--key-volume`, `--no-key-sounds` | Audio mix |
 | `--run-cmd` | Command typed to run the script, `{file}` = file name (default from extension/shebang, e.g. `python3 {file}`) |
-| `--no-run` / `--fake-output FILE` | Don't execute: end after saving, or show prepared output instead |
+| `--no-run` / `--fake-output FILE` | Skip execution, browser capture and LaTeX compilation. Show only the input or supply output from a file. |
 | `--run-timeout` | Stop the script after N seconds (default 20) |
-| `--filename` | File name shown on screen |
+| `--filename` | File name shown on screen. Use a name without a directory when running the script. |
 | `--size`, `--fps`, `--font`, `--font-size` | Video format and typography (e.g. `--size 1080x1080` for square) |
 | `--seed` | Reproducible typing rhythm and music |
 | `--preview` | Write one PNG frame instead of the video |
@@ -287,6 +297,84 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--browser-zoom` | Page zoom; above 1 the page renders larger, like on a phone |
 | `--no-live-preview` | For `.tex` files, don't show the live PDF preview |
 | `--latex-engine` | `pdflatex` (default), `xelatex` or `lualatex` for the preview and the final compile |
+
+#### Syntax highlighting
+
+Classic and modern reels select colors from the theme and a Pygments lexer from the filename. For unnamed or unrecognized input, the renderer checks for a Python, Node.js or shell shebang, then uses general rules for keywords, calls, operators, numbers, strings and comments. Selected lines keep the colors and line numbers of the original source.
+
+Use `--language general` for pseudocode, an explicit language for a snippet, or `--language none` for plain source. This option only controls colors. The filename, shebang and `--run-cmd` still determine what runs.
+
+```bash
+python -m src.main --mode reel --style modern --language javascript \
+    --input 'const double = n => n * 2;' --filename demo.js \
+    --no-run --preview --output snippet.png
+```
+
+Terminal reels color simple single-file listings such as `cat demo.py`, `head -n 8 app.js` and `tail main.cpp` automatically. An explicit language colors plain output from any command. Native ANSI colors and shell prompt and command styling are preserved, even with `--language none`.
+
+#### Modern style
+
+`--style modern` is built for short videos that have to hold a viewer. Instead of typing a whole file into vim, it:
+
+1. opens on the program's result (`--hook result`, default) or on the code with guesses to pick from (`--hook code --choices 6,9,12`),
+2. types only the lines you choose with `--show-lines`, large (the whole file is still compiled and run),
+3. stops on each `--highlight` as soon as its lines are on screen, dims the rest and labels them,
+4. runs the program and shows results such as `vector: 108 ms` / `list: 3450 ms` as bars with a "31× slower" badge,
+5. closes with the `--ask` question and fades back into the first frame, so it loops.
+
+To follow a narration, `--cues` gives the second at which each step starts: `focus1`, `focus2`... (highlights in the order given), `result`, `ask` and `end`. Typing is fitted in before the step that needs it.
+
+Use `LINES|tone|label` for each highlight, where the tone is `good`, `bad` or `note`. Append `|code` to underline a token within those source lines. In `--title`, `*starred words*` use the accent color. With `--hook code`, the first range of `--show-lines` is already on screen. The theme is `aurora` unless `--theme` says otherwise.
+
+```bash
+# Preview the example above using the included Python file
+python -m src.main --mode reel --style modern --input demo/reel/unique.py \
+    --title 'How many *unique* values?' --hook code --choices 1,2,3 \
+    --highlight '4|good|Sets skip duplicates|add' \
+    --preview --size 540x960 --seed 7 --output modern.png
+
+python -m src.main --mode reel --style modern --input vec.cpp --output vec.mp4 \
+    --title "Why is the list *this slow?*" --ask "So when does a list win?" \
+    --show-lines 25-27,30-32 \
+    --highlight "25-27|good|Neighbors in memory" \
+    --highlight "30-32|bad|Jumps all over memory|walk_to(l, x)" \
+    --run-cmd "g++ -O2 -std=c++20 {file} && ./a.out"
+```
+
+Browser and LaTeX reels keep the classic style.
+
+#### Terminal style
+
+`--style terminal` records a shell session instead of a file being edited. `--input` lists commands, one per line (blank lines and `#` notes are skipped). Each command runs in a separate process in the same temporary folder. The renderer copies top-level files under 20 MB from the session file’s directory or `--workdir`. Files created by one command are available to the next. Shell variables and directory changes do not persist.
+
+With `--no-run`, the commands are typed without execution. With `--fake-output FILE`, the prepared text appears after the final command. Both options bypass the session cache.
+
+The default `fish` theme draws a full-screen terminal with a block cursor. The prompt shows `dev@linux ~>` or the name of the working directory, such as `dev@linux ~/reel>`. Set `--prompt neo@matrix` to change the user and host. A red `>` means the previous command failed. The styling is inspired by fish. Commands still run through Bash when available.
+
+- Commands turn blue as you type. Arguments appear in cyan, existing paths are underlined, and unknown commands turn red. Gray suggestions come from earlier commands in the session.
+- Programs run in a pseudo-terminal on POSIX, so tools like `ls` and compilers can print their own colors. Tabs advance to the next eight-column stop.
+- `--preroll N` opens with the first N commands already finished on screen.
+- `--highlight 'STEP:REGEX|tone|label'` selects the first match in a command or its output. STEP defaults to the last command. Use `good`, `bad` or `note` for the tone. If the regex has a group, only the first group is selected. For example, `2:real\s+(\S+)|good|-O2` marks the elapsed time and adds `# -O2` where space permits.
+- `--highlight-hold 6` fades a selection after six seconds. By default it stays while the matching text is visible.
+- `--session-cache session.json` reuses recorded output for the same commands and terminal dimensions. Delete the file to run the commands again.
+- `--title` and `--subtitle` appear as shell comments above the session. Use `*starred words*` for emphasis. The closing question from `--ask` appears below the last prompt.
+- `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` times the second command, two highlights, the question and the end of the video in seconds. Typing speeds up to fit before the next cue. Output keeps its original timing with waits capped at four seconds.
+
+```bash
+# Preview a syntax-colored listing and its result
+printf '%s\n' 'cat unique.py' 'python3 unique.py' | \
+    python -m src.main --mode reel --style terminal --workdir demo/reel \
+    --title 'Why does it print *2*?' --ask 'What if we used a list?' \
+    --highlight '2:^(2)$|good|unique values' \
+    --preview --size 540x960 --seed 7 --output terminal.png
+
+printf '%s\n' 'g++ -O2 loop.cpp -o fast' 'time ./fast' \
+              'g++ -O0 loop.cpp -o slow' 'time ./slow' > session.sh
+python -m src.main --mode reel --style terminal --input session.sh --output loop.mp4 \
+    --preroll 2 --prompt neo@matrix --title "Same code. *Thousands* of times faster" \
+    --highlight '2:real\s+(\S+)|good|-O2' --highlight '4:real\s+(\S+)|bad|-O0' \
+    --ask "O2 or O3?"
+```
 
 #### LaTeX with a live PDF preview
 
