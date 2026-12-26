@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw
 
+from type_simulator.reel.mascot import HEIGHT_RATIO, Mascot, Stop, choose_spot
 from type_simulator.reel.render import _fit_font, _load_font, _mix, _wrap_words
 from type_simulator.reel.render_modern import _clamp, _title_words
 from type_simulator.reel.shell import Row, Run, ShellFrame, ShellHighlight, ShellStory
@@ -140,6 +141,7 @@ class ShellRenderer:
         mono_bold_path: Optional[str] = None,
         cols: int = 40,
         font_size: Optional[int] = None,
+        mascot: Optional[str] = None,
     ):
         self.theme, self.story = theme, story
         self.highlights, self.steps = list(highlights), steps
@@ -174,6 +176,9 @@ class ShellRenderer:
         )
         self._cached_key: Optional[Tuple[int, bool]] = None
         self._cached: Optional[Image.Image] = None
+        self.mascot_name = mascot
+        self._mascot: Optional[Mascot] = None
+        self._captions: List[Tuple[float, float, float, float]] = []
 
         # A single terminal surface. Keep the prompt fixed as the session grows,
         # with room for comments outside the scrollback and a mobile footer.
@@ -191,6 +196,9 @@ class ShellRenderer:
         for item in (heading, subtitle):
             if item:
                 self._background.paste(item, (self.margin, y))
+                self._captions.append(
+                    (self.margin, y, self.margin + item.width, y + item.height)
+                )
                 y += item.height
         if footer:
             font = _fit_font(
@@ -367,6 +375,14 @@ class ShellRenderer:
         )
 
     def frame(self, t: float, *, preview: bool = False) -> Image.Image:
+        img = self._scene(t, preview)
+        if self.mascot_name:
+            if self._mascot is None:
+                self._mascot = self._plan_mascot()
+            self._mascot.paste(img, max(0.0, t))
+        return img
+
+    def _scene(self, t: float, preview: bool = False) -> Image.Image:
         t = max(0.0, t)
         idx = max(0, bisect_right(self.times, t) - 1)
         frame: ShellFrame = self.story.keyframes[idx][1]
@@ -389,3 +405,113 @@ class ShellRenderer:
             opacity = _clamp((t - self.story.ask_at) / 0.15)
             img.paste(sprite, pos, Image.new("L", sprite.size, round(opacity * 255)))
         return img
+
+    # ------------------------------------------------------------------ #
+    # The mascot: where to stand while each highlight is on screen.
+    def _ask_rect(self) -> Optional[Tuple[float, float, float, float]]:
+        if not self._ask_sprite or self.story.ask_at is None:
+            return None
+        x, y = self.margin, self.caption_bottom + int(0.03 * self.height)
+        return (x, y, x + self._ask_sprite.width, y + self._ask_sprite.height)
+
+    def _target_rect(self, hl, t: float):
+        """The on-screen box of a highlight at time `t`, or None if it isn't there."""
+        idx = max(0, bisect_right(self.times, t) - 1)
+        visible, _ = self._layout(idx)
+        pieces = locate(hl, visible, self.steps)
+        if not pieces:
+            return None
+        boxes = []
+        for row, first, end in pieces:
+            x, y = self._cell(row, first)
+            right, _ = self._cell(row, end)
+            boxes.append((x, y, right, y + self.line_h))
+        return (
+            min(b[0] for b in boxes),
+            min(b[1] for b in boxes),
+            max(b[2] for b in boxes),
+            max(b[3] for b in boxes),
+        )
+
+    def _ink(self, t: float, target=None):
+        """Everything the mascot should not stand on at time `t`, with weights."""
+        idx = max(0, bisect_right(self.times, t) - 1)
+        visible, _ = self._layout(idx)
+        ink = [(box, 4.0) for box in self._captions]
+        for r, row in enumerate(visible):
+            text = row_text(row).rstrip()
+            if text:
+                x, y = self._cell(r, 0)
+                ink.append(((x, y, x + len(text) * self.char_w, y + self.line_h), 2.0))
+        for hl, start in zip(self.highlights, self.story.highlight_at):
+            if t >= start and (self.hold <= 0 or t - start <= self.hold + 0.3):
+                box = self._target_rect(hl, t)
+                if box:
+                    ink.append((box, 8.0))
+        ink += [(box, 6.0) for box in self._placed]
+        ask = self._ask_rect()
+        if ask and self.story.ask_at is not None and t >= self.story.ask_at:
+            ink.append((ask, 4.0))
+        if target is not None:
+            ink = [(box, w) for box, w in ink if box != target]
+            ink.append((target, 12.0))
+        return ink
+
+    def _plan_mascot(self) -> Mascot:
+        height = round(self.height * HEIGHT_RATIO)
+        area = (
+            0.03 * self.width,
+            0.07 * self.height,
+            0.87 * self.width,
+            0.80 * self.height,
+        )
+        cell = (self.char_w, float(self.line_h))
+        events = []  # (cue, target box, tone, until, time to look at the screen)
+        for hl, start in zip(self.highlights, self.story.highlight_at):
+            at = start + 0.2
+            box = self._target_rect(hl, at)
+            if box:
+                until = start + self.hold + 0.1 if self.hold > 0 else float("inf")
+                events.append((start, box, hl.tone, until, at))
+        ask = self._ask_rect()
+        if ask and self.story.ask_at is not None:
+            events.append(
+                (self.story.ask_at, ask, "ask", float("inf"), self.story.ask_at + 0.2)
+            )
+        events.sort(key=lambda e: e[0])
+
+        def stay(begin: float, leave: float, target=None):
+            """What shows up anywhere on screen between `begin` and `leave`."""
+            span = max(0.0, leave - begin)
+            samples = 1 + min(5, int(span))
+            ink = set()
+            for k in range(samples):
+                at = begin + span * k / max(1, samples - 1) if span else begin
+                self._scene(at)  # draws the labels, so they count as ink too
+                ink.update(self._ink(at, target=target))
+            return list(ink)
+
+        first = events[0][4] if events else self.story.duration
+        home = choose_spot(
+            height,
+            area,
+            stay(0.0, first),
+            cell,
+            prefer=(self.width / 2, area[3]),
+        )
+        stops = [Stop(cue=0.0, x=home[0], y=home[1])]
+        for j, (cue, box, tone, until, at) in enumerate(events):
+            # it hops away about half a second before the next highlight appears
+            leave = (
+                events[j + 1][0] - 0.5 if j + 1 < len(events) else self.story.duration
+            )
+            x, y = choose_spot(
+                height,
+                area,
+                stay(at, max(at, leave), target=box),
+                cell,
+                target=box,
+                previous=(stops[-1].x, stops[-1].y),
+            )
+            stops.append(Stop(cue, x, y, box, until, tone))
+        return Mascot(height, stops, accent=self.theme.accent)

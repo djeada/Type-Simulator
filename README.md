@@ -278,7 +278,7 @@ python -m src.main --mode reel --input hack.py --output frame.png --title "Test"
 | `--style` | `classic` (default), `modern` or `terminal` (see below) |
 | `--show-lines`, `--hook`, `--choices` | Modern style only |
 | `--highlight`, `--ask`, `--cues` | Modern and terminal styles |
-| `--preroll`, `--workdir`, `--highlight-hold`, `--session-cache` | Terminal style only |
+| `--preroll`, `--workdir`, `--highlight-hold`, `--session-cache`, `--mascot` | Terminal style only |
 | `--prompt` | Shell prompt shown, e.g. `neo@matrix` |
 | `--duration` | Scale typing speed so the video lasts about N seconds |
 | `--profile`, `--speed`, `--variance` | Typing rhythm (defaults are tuned for reels) |
@@ -356,6 +356,7 @@ The default `fish` theme draws a full-screen terminal with a block cursor. The p
 - `--preroll N` opens with the first N commands already finished on screen.
 - `--highlight 'STEP:REGEX|tone|label'` selects the first match in a command or its output. STEP defaults to the last command. Use `good`, `bad` or `note` for the tone. If the regex has a group, only the first group is selected. For example, `2:real\s+(\S+)|good|-O2` marks the elapsed time and adds `# -O2` where space permits.
 - `--highlight-hold 6` fades a selection after six seconds. By default it stays while the matching text is visible.
+- `--mascot penguin` adds a cartoon penguin that dances near the bottom when the video opens, then hops to each highlight and points at it (happy at `good`, shocked at `bad`) and finally looks at the closing question. It stands where it hides the least text and keeps clear of the title, labels and the question. It needs no image files.
 - `--session-cache session.json` reuses recorded output for the same commands and terminal dimensions. Delete the file to run the commands again.
 - `--title` and `--subtitle` appear as shell comments above the session. Use `*starred words*` for emphasis. The closing question from `--ask` appears below the last prompt.
 - `--cues 'cmd2=3.1,hl1=7.5,hl2=9,ask=11,end=14'` times the second command, two highlights, the question and the end of the video in seconds. Typing speeds up to fit before the next cue. Output keeps its original timing with waits capped at four seconds.

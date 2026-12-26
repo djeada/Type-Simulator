@@ -313,6 +313,12 @@ For more information, visit: https://github.com/djeada/Type-Simulator
             "it stays while its text is on screen). A few seconds keeps the screen clean.",
         )
         reel.add_argument(
+            "--mascot",
+            choices=["penguin"],
+            help="terminal: a cartoon penguin that dances at the bottom, then hops to "
+            "each highlight and points at it (a moving first frame for short videos).",
+        )
+        reel.add_argument(
             "--session-cache",
             help="terminal: file where the output of the commands is kept the first "
             "time and reused afterwards, so a rebuilt video shows the same timings "
