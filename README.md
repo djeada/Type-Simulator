@@ -353,6 +353,7 @@ The default `fish` theme draws a full-screen terminal with a block cursor. The p
 
 - Commands turn blue as you type. Arguments appear in cyan, existing paths are underlined, and unknown commands turn red. Gray suggestions come from earlier commands in the session.
 - Programs run in a pseudo-terminal on POSIX, so tools like `ls` and compilers can print their own colors. Tabs advance to the next eight-column stop.
+- A line `@write main.cpp` types that file on screen (shown as `cat > main.cpp`), syntax coloured, before the commands that build it. The file must sit next to the session; nothing overwrites it. Typing speeds up to finish before the next `cmd` cue.
 - `--preroll N` opens with the first N commands already finished on screen.
 - `--highlight 'STEP:REGEX|tone|label'` selects the first match in a command or its output. STEP defaults to the last command. Use `good`, `bad` or `note` for the tone. If the regex has a group, only the first group is selected. For example, `2:real\s+(\S+)|good|-O2` marks the elapsed time and adds `# -O2` where space permits.
 - `--highlight-hold 6` fades a selection after six seconds. By default it stays while the matching text is visible.
