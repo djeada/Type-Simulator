@@ -642,6 +642,10 @@ def _write(cfg, tmp, size, timeline, seed, ffmpeg, draw, preview_at) -> int:
     cmd += _audio_args(cfg, timeline, tmp, seed)
     cmd += [
         "-c:v", "libx264", "-preset", cfg.preset, "-crf", str(cfg.crf),
+        # HD players decode with BT.709: convert with it and say so, or colours shift
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709",
+        "-color_trc", "bt709", "-color_range", "tv",
         "-pix_fmt", "yuv420p", "-r", str(cfg.fps),
         "-t", f"{timeline.duration:.3f}",
         "-movflags", "+faststart",
