@@ -62,6 +62,8 @@ SETTLE = 0.15
 FASTEST_TYPING = 0.3  # typing is never sped up beyond this fraction
 CUE_MARGIN = 0.15
 END_HOLD = 2.2
+WRITE = "@write "  # session line: the file is typed on screen, not run
+WRITE_SPEED = 0.6  # code is typed faster than commands
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,17 @@ def run_session(
                     shutil.copy2(item, cwd / item.name)
         for command in commands:
             step = StepRun(command, frozenset(os.listdir(cwd)))
+            if command.startswith(WRITE):
+                # the file was copied with the folder; only its text is needed
+                source = cwd / command[len(WRITE) :].strip()
+                if not source.is_file():
+                    raise FileNotFoundError(
+                        f"{command}: no such file next to the session"
+                    )
+                text = source.read_text(encoding="utf-8").expandtabs(4).rstrip("\n")
+                step.chunks, step.exit_code = [(0.0, text)], 0
+                steps.append(step)
+                continue
             result = run_script(
                 command,
                 cwd,
@@ -508,18 +521,55 @@ def plan_shell(
         head = failed if step and steps[step - 1].exit_code else prefix
         return (step, head + runs)
 
+    def shown(step: StepRun) -> str:
+        """The command line as the viewer sees it."""
+        if step.command.startswith(WRITE):
+            return "cat > " + step.command[len(WRITE) :].strip()
+        return step.command
+
     def finished_rows(i: int, buf: TerminalBuffer) -> List[Row]:
-        runs = command_runs(steps[i].command, colors, steps[i].exists)
+        runs = command_runs(shown(steps[i]), colors, steps[i].exists)
         return [prompt_row(i, runs)] + _output_rows(buf, i, colors)
+
+    def code_rows(i: int, source: str, palette: Sequence[RGB], end: int) -> List[Row]:
+        """The first `end` characters of a file being typed, one row per line."""
+        rows: List[Row] = []
+        pos = 0
+        for line in source[:end].split("\n"):
+            chars = zip(line, palette[pos : pos + len(line)])
+            runs = tuple(
+                ("".join(c for c, _ in group), color, False, False)
+                for color, group in groupby(chars, lambda p: p[1])
+            )
+            rows.append((i, runs))
+            pos += len(line) + 1
+        return rows
 
     for i, step in enumerate(steps):
         buf = TerminalBuffer(ansi, tab_width=8)  # tab stops of a real terminal
         write_output = _output_writer(buf, step, theme, language)
+        command = shown(step)
+        writing = step.command.startswith(WRITE)
+        source, palette = "", []
+        if writing:
+            source = step.chunks[0][1]
+            name = step.command[len(WRITE) :].strip()
+            if theme and language != "none":
+                palette = colorize(source, name, theme, language)
+            else:
+                palette = [colors.fg] * len(source)
         if i < preroll:
+            if writing:
+                done += [prompt_row(i, command_runs(command, colors, step.exists))]
+                done += code_rows(i, source, palette, len(source))
+                history.append(command)
+                story.step_start.append(0.0)
+                story.step_end.append(0.0)
+                continue
             for _, text in step.chunks:
                 write_output(text)
             done += finished_rows(i, buf)
-            history.append(step.command)
+            history.append(command)
             story.step_start.append(0.0)
             story.step_end.append(0.0)
             continue
@@ -539,7 +589,7 @@ def plan_shell(
 
         # --- typing, sped up when the next cue is close ---
         gaps = []
-        for ch in step.command:
+        for ch in command:
             gap = max(0.015, speed + 0.03 * (2 * rng.random() - 1))
             if ch == " " and rng.random() < 0.06:
                 gap += 0.2 * rng.uniform(0.5, 1.5)
@@ -549,13 +599,14 @@ def plan_shell(
         scale = 1.0
         if upcoming is not None:
             # finish a beat before the cue, so what it points at is already there
-            room = upcoming - t - ENTER_PAUSE - _simulated_wait(step.chunks, max_wait)
+            wait = 0.0 if writing else _simulated_wait(step.chunks, max_wait)
+            room = upcoming - t - ENTER_PAUSE - wait
             room -= CUE_MARGIN
             if natural > room:
                 scale = max(FASTEST_TYPING, room / natural if room > 0 else 0.0)
-        for k, (ch, gap) in enumerate(zip(step.command, gaps)):
+        for k, (ch, gap) in enumerate(zip(command, gaps)):
             t += gap * scale
-            typed = step.command[: k + 1]
+            typed = command[: k + 1]
             runs = command_runs(typed, colors, step.exists)
             ghost = ghost_for(typed, history)
             if ghost:
@@ -566,8 +617,46 @@ def plan_shell(
         # --- Enter, then the output as it really arrived ---
         t += ENTER_PAUSE
         story.sounds.append((t, "enter"))
-        cmd_runs = command_runs(step.command, colors, step.exists)
+        cmd_runs = command_runs(command, colors, step.exists)
         emit(done + [prompt_row(i, cmd_runs)], None)
+        if writing:
+            # the file has to be there by the next command's cue
+            keys = [
+                (k, ch)
+                for k, ch in enumerate(source)
+                # an editor indents by itself
+                if not (
+                    ch == " "
+                    and not source[source.rfind("\n", 0, k) + 1 : k + 1].strip()
+                )
+            ]
+            pace = [
+                max(0.012, speed * WRITE_SPEED * (0.6 + 0.8 * rng.random()))
+                for _ in keys
+            ]
+            deadline = min(
+                (v for k, v in cues.items() if k.startswith("cmd") and v > t),
+                default=None,
+            )
+            if deadline is not None and sum(pace) > deadline - t - MIN_HOLD:
+                squeeze = max(0.0, deadline - t - MIN_HOLD) / sum(pace)
+                pace = [gap * max(FASTEST_TYPING, squeeze) for gap in pace]
+            for (k, ch), gap in zip(keys, pace):
+                t += gap
+                rows = code_rows(i, source, palette, k + 1)
+                column = sum(len(run[0]) for run in rows[-1][1])
+                emit(done + [prompt_row(i, cmd_runs)] + rows, column)
+                story.sounds.append(
+                    (t, "enter" if ch == "\n" else "space" if ch == " " else "key")
+                )
+            t += SETTLE
+            done += [prompt_row(i, cmd_runs)] + code_rows(
+                i, source, palette, len(source)
+            )
+            history.append(command)
+            story.step_end.append(t)
+            emit(done + [prompt_row(i + 1)], prompt_width)
+            continue
         prev = 0.0
         for real_t, text in step.chunks:
             t += min(max(0.0, real_t - prev), max_wait)
@@ -585,7 +674,7 @@ def plan_shell(
                     t += LINE_DELAY
         t += SETTLE
         done += finished_rows(i, buf)
-        history.append(step.command)
+        history.append(command)
         story.step_end.append(t)
         emit(done + [prompt_row(i + 1)], prompt_width)
 
